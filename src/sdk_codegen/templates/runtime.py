@@ -2,7 +2,7 @@
 """Private support copied into each generated SDK; no shared runtime wheel is needed."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum
 import math
 import struct
@@ -81,8 +81,12 @@ def _integer(value: int, name: str, minimum: int, maximum: int) -> None:
 class Udp:
     peer: tuple[str, int]
     bind: tuple[str, int] = ("127.0.0.1", 0)
+    connect_timeout: float | None = None
+    _connect_timeout_ms: int = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "_connect_timeout_ms",
+                           0 if self.connect_timeout is None else timeout_ms(self.connect_timeout))
         for name, address, minimum in (("peer", self.peer, 1), ("bind", self.bind, 0)):
             if not isinstance(address, tuple) or len(address) != 2:
                 raise TypeError(f"{name} must be an (IP address, port) tuple")

@@ -1,4 +1,6 @@
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 
 use tempfile::tempdir;
 use wlc::{analyze_schema, generate_c, parse_schema};
@@ -26,14 +28,7 @@ message Scalars @id(7) { required uint32 value @id(1); optional fixed64 wide @id
 
 #[test]
 fn bounded_values_own_nested_data_and_keep_wire_semantics() {
-    let root = std::env::var_os("WIRELINK_SOURCE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .into()
-        });
+    let root = wirelink_root();
     let model = analyze_schema(&parse_schema(SCHEMA).unwrap()).unwrap();
     let generated = generate_c(&model, "owned").unwrap();
     assert_eq!(generated, generate_c(&model, "owned").unwrap());

@@ -3,7 +3,7 @@
 class Client:
     """Owns a UDP connection. Calls and close may run from multiple threads.
 
-    Connecting starts local I/O without a peer handshake. Responses own all data.
+    Session-enabled nodes wait for a peer lease at connect. Responses own all data.
     """
 
     def __init__(self, native_client: _native.Client) -> None:
@@ -15,7 +15,7 @@ class Client:
     def connect(cls, transport: Udp) -> Client:
         if not isinstance(transport, Udp):
             raise TypeError("transport must be Udp")
-        native, error = _native.connect(*transport.peer, *transport.bind)
+        native, error = _native.connect(*transport.peer, *transport.bind, transport._connect_timeout_ms)
         if error is not None:
             _runtime._raise(error)
         assert native is not None

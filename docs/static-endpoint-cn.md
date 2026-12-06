@@ -34,7 +34,7 @@ node device {
 
 ## 运行时接线
 
-通过 `<node>_bind(&node, transport)` 绑定驱动。驱动可提供满足 DMA 或 USB Bulk 对齐要求的 RX 槽。同步整帧发送使用 `<node>_bind_sync(&node, tx_write)`，纯接收节点省略回调。持久链路通过相应的 `_instance` 入口传入非零实例号。字节流使用 `wl_node_rx_feed(&node.node, ...)` 并保留未消费尾部，原生包使用 `wl_node_rx_packet` 或驱动侧 claim/commit。动态处理器另传回调表与用户指针。
+通过 `<node>_bind(&node, transport)` 绑定驱动。驱动可提供满足 DMA 或 USB Bulk 对齐要求的 RX 槽。同步整帧发送使用 `<node>_bind_sync(&node, tx_write)`，仅无会话的纯接收节点省略回调。持久链路通过相应的 `_instance` 入口传入非零实例号。字节流使用 `wl_node_rx_feed(&node.node, ...)` 并保留未消费尾部，原生包使用 `wl_node_rx_packet` 或驱动侧 claim/commit。动态处理器另传回调表与用户指针。
 
 ## 接纳、推进与关闭
 

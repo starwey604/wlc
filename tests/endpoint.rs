@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 use tempfile::tempdir;
 use wlc::{analyze_schema, generate_node_c, parse_schema};
 
@@ -11,17 +13,6 @@ fn generate(source: &str) -> wlc::GeneratedNodeC {
     let schema = analyze_schema(&ast).unwrap();
     let nodes = wlc::node::analyze_nodes(&ast, &schema).unwrap();
     generate_node_c(&schema, &nodes, "demo").unwrap()
-}
-
-fn wirelink_root() -> PathBuf {
-    std::env::var_os("WIRELINK_SOURCE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .into()
-        })
 }
 
 fn compile_and_run(generated: wlc::GeneratedNodeC, program: &str, connector: Option<&str>) {

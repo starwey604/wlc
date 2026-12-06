@@ -28,6 +28,6 @@ Close settles pending calls with `ClosedError`; explicit operation cancel produc
 
 ## Keep Python execution off the owner
 
-Blocking Python waits release the GIL. `AsyncClient` uses one bounded completion worker and `asyncio` futures; no Python callback runs on the native owner. Use `with Client.connect(...)` or `async with AsyncClient.connect(...)` for deterministic close/join; `connect()` opens local resources without a peer handshake.
+Blocking Python waits release the GIL. `AsyncClient` uses one bounded completion worker and `asyncio` futures; no Python callback runs on the native owner. Use `with Client.connect(...)` or `async with AsyncClient.connect(...)` for deterministic close/join. Stateless clients open local I/O immediately. For a client with `lease_ms`, connect waits for the server to acknowledge the lease. Set `Udp(..., connect_timeout=0.5)` for a half-second limit or leave it at `None` for the default.
 
 Business values own strings/bytes/nested messages/arrays. UTF-8 bounds count bytes, NUL is valid, unknown signed enums and float bits are preserved, and optional absence stays distinct from empty/default values. Wheels privately static-link native dependencies under separate nanobind domains. Subscriptions, Python servers, Serial/USB clients, dynamic schemas, free-threaded Python, and subinterpreters are outside this SDK interface.

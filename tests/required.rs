@@ -1,14 +1,9 @@
-use std::{fs, path::Path, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 
 use tempfile::tempdir;
 use wlc::{analyze_schema, generate_c, parse_schema};
-
-fn wirelink_include() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("include")
-}
 
 #[test]
 fn generated_required_fields_use_values_and_require_wire_presence() {
@@ -159,10 +154,10 @@ int main(void) {
             "-Werror",
             "-I",
         ])
-        .arg(wirelink_include())
+        .arg(wirelink_root().join("include"))
         .arg("-I")
         .arg(directory.path())
-        .arg(wirelink_include().parent().unwrap().join("src/codec.c"))
+        .arg(wirelink_root().join("src/codec.c"))
         .arg(directory.path().join("required_fields.c"))
         .arg(directory.path().join("main.c"))
         .arg("-o")
@@ -200,7 +195,7 @@ int main() {
             "-fsyntax-only",
             "-I",
         ])
-        .arg(wirelink_include())
+        .arg(wirelink_root().join("include"))
         .arg("-I")
         .arg(directory.path())
         .arg(directory.path().join("header.cpp"))

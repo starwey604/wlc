@@ -80,6 +80,13 @@ pub fn node_identity(model: &Node) -> u64 {
     if model.rx_unit_align != 1 {
         hash.u16(model.rx_unit_align);
     }
+    if model.lease_ms != 0 {
+        let role = model.session_role.expect("validated session role");
+        hash.u32(model.lease_ms);
+        hash.string(role.name());
+        hash.string(model.on_session_open.as_deref().unwrap_or(""));
+        hash.string(model.on_session_close.as_deref().unwrap_or(""));
+    }
     for routes in [&model.send_routes, &model.recv_routes] {
         hash.len(routes.len());
         for route in routes {

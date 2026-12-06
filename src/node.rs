@@ -55,6 +55,19 @@ impl Handlers {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionRole {
+    Client,
+    Server,
+}
+impl SessionRole {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Client => "client",
+            Self::Server => "server",
+        }
+    }
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MessageRoute {
     pub message_name: String,
@@ -85,6 +98,10 @@ pub struct Node {
     pub framing: Framing,
     pub handlers: Handlers,
     pub timeout_ms: u32,
+    pub lease_ms: u32,
+    pub session_role: Option<SessionRole>,
+    pub on_session_open: Option<String>,
+    pub on_session_close: Option<String>,
     pub rx_slots: u8,
     pub rx_unit_align: u16,
     pub send_routes: Vec<MessageRoute>,
@@ -99,6 +116,10 @@ impl Node {
             framing: Framing::Native,
             handlers: Handlers::Static,
             timeout_ms: 500,
+            lease_ms: 0,
+            session_role: None,
+            on_session_open: None,
+            on_session_close: None,
             rx_slots: 2,
             rx_unit_align: 1,
             send_routes: Vec::new(),
@@ -142,6 +163,23 @@ pub fn parse_rx_unit_align(value: &str) -> Result<u16, NodeError> {
         Ok(align @ (1 | 64 | 512)) => Ok(align),
         _ => Err(error("rx_unit_align must be 1, 64, or 512")),
     }
+}
+fn validate_handler(h: &str) -> Result<(), NodeError> {
+    if is_c_keyword(h)
+        || !h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || !h.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || h.starts_with("wl_")
+    {
+        return Err(error(format!("invalid or reserved C handler `{h}`")));
+    }
+    Ok(())
+}
+fn milliseconds(key: &str, value: &str) -> Result<u32, NodeError> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=i32::MAX as u32).contains(n))
+        .ok_or_else(|| error(format!("{key} must be in 1..=2147483647")))
 }
 fn codec(s: &str) -> Result<CodecProfile, NodeError> {
     match s {
@@ -252,12 +290,21 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
                 ("codec", value) => default_codec = codec(value)?,
                 ("rx_slots", value) => node.rx_slots = parse_rx_slots(value)?,
                 ("rx_unit_align", value) => node.rx_unit_align = parse_rx_unit_align(value)?,
-                ("timeout_ms", value) => {
-                    node.timeout_ms = value
-                        .parse::<u32>()
-                        .map_err(|_| error("invalid timeout_ms"))?;
-                    if node.timeout_ms == 0 || node.timeout_ms > i32::MAX as u32 {
-                        return Err(error("timeout_ms must be in 1..=2147483647"));
+                ("timeout_ms", value) => node.timeout_ms = milliseconds("timeout_ms", value)?,
+                ("lease_ms", value) => node.lease_ms = milliseconds("lease_ms", value)?,
+                ("session_role", value) => {
+                    node.session_role = Some(match value {
+                        "client" => SessionRole::Client,
+                        "server" => SessionRole::Server,
+                        _ => return Err(error("session_role must be client or server")),
+                    })
+                }
+                (key @ ("on_session_open" | "on_session_close"), value) => {
+                    validate_handler(value)?;
+                    if key == "on_session_open" {
+                        node.on_session_open = Some(value.into());
+                    } else {
+                        node.on_session_close = Some(value.into());
                     }
                 }
                 _ => {
@@ -273,14 +320,8 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
         let mut rpc_ids = BTreeMap::<u16, String>::new();
         for route in &declaration.routes {
             let handler = route.handler.as_ref().map(|h| h.value.clone());
-            if let Some(h) = &handler
-                && (is_c_keyword(h)
-                    || !h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    || !h.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                    || h.starts_with('_')
-                    || h.starts_with("wl_"))
-            {
-                return Err(error(format!("invalid or reserved C handler `{h}`")));
+            if let Some(h) = &handler {
+                validate_handler(h)?;
             }
             if node.handlers == Handlers::Dynamic
                 && handler.is_some()
@@ -374,6 +415,40 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
             return Err(error(
                 "RPC messages cannot also be ordinary send/recv routes in the same node",
             ));
+        }
+        let has_hooks = node.on_session_open.is_some() || node.on_session_close.is_some();
+        if node.lease_ms == 0 {
+            if node.session_role.is_some() || has_hooks {
+                return Err(error("session_role and session handlers require lease_ms"));
+            }
+        } else {
+            if has_hooks && node.handlers == Handlers::Dynamic {
+                return Err(error(format!(
+                    "dynamic session handlers are supplied in {}_handlers_t; omit = symbol",
+                    node.name
+                )));
+            }
+            let role = match (
+                node.session_role,
+                node.has_rpc_client(),
+                node.has_rpc_server(),
+            ) {
+                (Some(role), _, _) => role,
+                (None, true, false) => SessionRole::Client,
+                (None, false, true) => SessionRole::Server,
+                _ => {
+                    return Err(error(
+                        "lease_ms requires session_role = client or server when RPC direction does not uniquely determine the role",
+                    ));
+                }
+            };
+            node.session_role = Some(role);
+            if role == SessionRole::Server
+                && node.handlers == Handlers::Static
+                && node.on_session_close.is_none()
+            {
+                node.on_session_close = Some(format!("{}_on_session_close", node.name));
+            }
         }
         node.send_routes.sort_by_key(|r| r.message_id);
         node.recv_routes.sort_by_key(|r| r.message_id);

@@ -28,6 +28,6 @@ close 使未完成调用以 `ClosedError` 结束；显式 operation cancel 产�
 
 ## Python 执行离开 owner
 
-Python 阻塞等待会释放 GIL。`AsyncClient` 使用独立有界 completion worker 与 asyncio future；原生 owner 永不执行 Python 回调。使用 `with Client.connect(...)` 或 `async with AsyncClient.connect(...)` 确保有序 close/join；`connect()` 仅打开本地资源，不与对端握手。
+Python 阻塞等待会释放 GIL。`AsyncClient` 使用独立有界 completion worker 与 asyncio future；原生 owner 永不执行 Python 回调。使用 `with Client.connect(...)` 或 `async with AsyncClient.connect(...)` 确保有序 close/join。无会话客户端仅打开本地资源；配置了 `lease_ms` 的客户端会等待服务端确认租约。可用 `Udp(..., connect_timeout=0.5)` 将等待时间限制为半秒，默认 `None` 由租期决定。
 
 业务值拥有全部 string / bytes / 嵌套消息 / packed 数组；UTF-8 bound 按字节计算，NUL 合法，未知有符号枚举与浮点 bits 保留，optional 缺失与显式空值/默认值区分明确。wheel 私有静态链接原生依赖并使用独立 nanobind domain。当前生成器只提供 UDP RPC 客户端，不含订阅、Python 服务端、Serial/USB、动态 schema、free-threaded Python 与子解释器。

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 use wlc::{analyze_schema, generate_c_for_nodes, generate_node_c, parse_schema};
 #[test]
 fn compact_managed_wire_preserves_frozen_public_and_private_domains() {
@@ -32,10 +34,7 @@ node wire { call Execute; call Names; recv Telemetry; }
         include_str!("fixtures/managed_rpc_wire.c"),
     )
     .unwrap();
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_owned();
+    let root = wirelink_root();
     let mut cc = Command::new(std::env::var("CC").unwrap_or("cc".into()));
     cc.args([
         "-std=c11",

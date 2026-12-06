@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 use wlc::{analyze_schema, parse_schema};
 use wlc::{codegen::generate_c_for_nodes, node::analyze_nodes};
 #[test]
 fn positional_routes_preserve_shared_tagged_dependencies() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_owned();
+    let root = wirelink_root();
     for (child, parent) in [(1, 2), (2, 1)] {
         for packed in [false, true] {
             for route in ["send", "recv"] {
@@ -109,12 +108,7 @@ node test { send Child @codec(positional_v1); }",
             "-c",
             "-I",
         ])
-        .arg(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .join("include"),
-        )
+        .arg(wirelink_root().join("include"))
         .arg(dir.path().join("mixed.c"))
         .arg("-o")
         .arg(dir.path().join("mixed.o"))

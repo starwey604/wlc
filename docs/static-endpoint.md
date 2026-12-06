@@ -34,7 +34,7 @@ For messages containing `bytes<N>`, the generated Node decodes into the callback
 
 ## Runtime I/O binding
 
-Use `<node>_bind(&node, transport)` to attach a driver. The driver can provide aligned RX storage for DMA or USB Bulk. Use `<node>_bind_sync(&node, tx_write)` for a synchronous whole-frame sink and omit the callback for receive-only nodes. Supply a fresh nonzero identity on persistent links using the corresponding `_instance` entry point. Feed stream bytes through `wl_node_rx_feed(&node.node, ...)` and retain the unconsumed suffix. Native packets use `wl_node_rx_packet` or driver-side claim/commit. Dynamic handlers add a handler table and user pointer.
+Use `<node>_bind(&node, transport)` to attach a driver. The driver can provide aligned RX storage for DMA or USB Bulk. Use `<node>_bind_sync(&node, tx_write)` for a synchronous whole-frame sink and omit the callback only for stateless receive-only nodes. Supply a fresh nonzero identity on persistent links using the corresponding `_instance` entry point. Feed stream bytes through `wl_node_rx_feed(&node.node, ...)` and retain the unconsumed suffix. Native packets use `wl_node_rx_packet` or driver-side claim/commit. Dynamic handlers add a handler table and user pointer.
 
 ## Admission, stepping, and shutdown
 

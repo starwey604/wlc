@@ -8,7 +8,7 @@ use crate::{
     SemanticModel,
     ast::Cardinality,
     codegen::{c_identifier, plan::CModel},
-    node::{Framing, Node},
+    node::{Framing, Node, SessionRole},
     semantic::{EnumSymbol, FieldSymbol, MessageSymbol, ResolvedType, Symbol},
 };
 
@@ -79,6 +79,9 @@ impl<'a> Plan<'a> {
             return Err(error(
                 "package version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH.devN",
             ));
+        }
+        if node.session_role == Some(SessionRole::Server) {
+            return Err(error("SDK generation requires a client session role"));
         }
         if !node.has_rpc_client() {
             return Err(error("SDK generation requires a node with RPC call routes"));

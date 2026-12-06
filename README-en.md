@@ -10,6 +10,19 @@ WLC validates single-file Wirelink schemas (`.wl`) containing messages, RPCs, an
 
 Please read [WLC README (简体中文)](README.md) or [Wirelink (简体中文)](../README.md) for the full Chinese documentation.
 
+## Give a node an exclusive lease
+
+For a declared RPC `Read`, a pair can request and cap a lease independently:
+
+```wl
+node host   { lease_ms = 500; call Read; }
+node device { lease_ms = 300; serve Read; }
+```
+
+Here the client and server negotiate 300 ms. Omit `lease_ms` for stateless operation; otherwise use 1–2147483647 ms. WLC infers the role from the RPC direction. If the node both calls and serves, or does neither, set `session_role = client;` or `session_role = server;`.
+
+With static handlers, implement `device_on_session_close` for the server. Override it with `on_session_close = symbol;`, or request an open callback with `on_session_open = symbol;`. Static clients need no callbacks by default. Dynamic nodes take both callbacks in their handler table instead. In the generated Python SDK, `Udp(..., connect_timeout=0.5)` waits up to half a second for the lease; `None` selects the lease-based default.
+
 ## Quick Build & Test
 
 ```sh
@@ -18,3 +31,5 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --locked
 ```
+
+The generated-C tests use the containing Wirelink checkout or a sibling `wirelink/` checkout. For a different layout, set `WIRELINK_SOURCE_DIR` to the Wirelink source root.

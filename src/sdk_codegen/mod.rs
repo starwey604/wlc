@@ -49,6 +49,9 @@ pub fn generate_sdk(
     let mut client = node.clone();
     client.name = name.clone();
     client.handlers = Handlers::Static;
+    // Session installs its lifecycle callbacks on the bound host node.
+    client.on_session_open = None;
+    client.on_session_close = None;
     // The host bridge supplies a per-call completion through the explicit API.
     for call in &mut client.calls {
         call.handler = None;

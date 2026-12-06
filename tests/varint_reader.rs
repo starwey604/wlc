@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 use wlc::{analyze_schema, generate_c, parse_schema};
 use wlc::{codegen::generate_c_for_nodes, node::analyze_nodes};
 
@@ -43,14 +45,7 @@ fn readers_preserve_canonical_errors_cursor_and_partial_decode_state() {
         ] {
             fs::write(dir.path().join(name), contents).unwrap();
         }
-        let root = std::env::var_os("WIRELINK_SOURCE_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .parent()
-                    .unwrap()
-                    .into()
-            });
+        let root = wirelink_root();
         for compiler in ["gcc", "clang"] {
             let mut cc = Command::new(compiler);
             cc.args([

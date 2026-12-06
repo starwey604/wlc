@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+mod common;
+use common::wirelink_root;
+use std::{fs, path::Path, process::Command};
 
 use tempfile::tempdir;
 use wlc::{SdkOptions, analyze_schema, generate_sdk, parse_schema};
@@ -77,6 +75,10 @@ fn project_is_deterministic_and_emits_one_external_client_node() {
 #[test]
 fn rejects_unsupported_nodes_before_emission() {
     for (node, diagnostic) in [
+        (
+            "node host { lease_ms=30; session_role=server; call Call(Request)->Response; }",
+            "SDK generation requires a client session role",
+        ),
         ("node host { send Request; }", "RPC call routes"),
         (
             "node host { serve Call(Request) -> Response; }",
@@ -232,14 +234,7 @@ fn cpp_values_round_trip_through_the_real_c_codec() {
         include_str!("fixtures/sdk/bridge.c"),
     )
     .unwrap();
-    let root = std::env::var_os("WIRELINK_SOURCE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .to_owned()
-        });
+    let root = wirelink_root();
     let mut cc = Command::new("cc");
     cc.args([
         "-std=c11",
@@ -460,7 +455,7 @@ fn cli_resolves_imported_rpc_declarations_and_local_host_node() {
     let directory = tempdir().unwrap();
     fs::write(
         directory.path().join("product.wl"),
-        r#"import "device.wl"; node host { call GetInfo; call Configure; call EchoCall; }"#,
+        r#"import "device.wl"; node host { lease_ms=50; on_session_close=host_closed; on_session_open=host_opened; call GetInfo; call Configure; call EchoCall; }"#,
     )
     .unwrap();
     fs::write(
@@ -487,6 +482,10 @@ fn cli_resolves_imported_rpc_declarations_and_local_host_node() {
             .unwrap()
             .contains("composed_call_get_info_ex")
     );
+    let c = fs::read_to_string(output.join("generated/composed.c")).unwrap();
+    assert!(c.contains(".role = WL_SESSION_CLIENT, .lease_ms = 50U"));
+    assert!(c.contains(".on_open = NULL, .on_close = NULL"));
+    assert!(!c.contains("host_closed") && !c.contains("host_opened"));
     assert!(
         fs::read_to_string(output.join("pyproject.toml"))
             .unwrap()

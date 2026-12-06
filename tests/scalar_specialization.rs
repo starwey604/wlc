@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 use tempfile::tempdir;
 use wlc::{analyze_schema, generate_c, parse_schema};
 
@@ -80,14 +82,7 @@ fn small_scalar_codecs_match_generic_wire_errors_and_partial_output() {
     ] {
         fs::write(dir.path().join(file), contents).unwrap();
     }
-    let root = std::env::var_os("WIRELINK_SOURCE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .into()
-        });
+    let root = wirelink_root();
     let mut cc = Command::new("cc");
     cc.args([
         "-std=c11",

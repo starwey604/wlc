@@ -2,7 +2,10 @@
 
 Generated C++20 / Python 3.10+ SDK for `@NAME@`, version `@VERSION@`.
 The source API is binding revision @BINDING_API@. It supports managed,
-synchronous and asynchronous RPC over UDP. Connecting opens local I/O without a peer handshake.
+synchronous and asynchronous RPC over UDP. Stateless nodes open local I/O immediately.
+For a node with `lease_ms`, connect waits for a peer lease. Set
+`Udp(..., connect_timeout=0.5)` to limit that wait to half a second;
+`None` uses the lease-based default.
 
 ## Python users
 
@@ -23,8 +26,7 @@ with Client.connect(Udp(peer=("127.0.0.1", 49101))) as device:
 
 `AsyncClient` provides the same typed service methods with `await`. Create it
 inside a running event loop and use `async with AsyncClient.connect(Udp(...))`
-or `await client.close()`. Connect opens local I/O synchronously without a peer
-handshake; RPCs and orderly close keep the event loop available. A client belongs
+or `await client.close()`. Connect is synchronous; RPCs and orderly close keep the event loop available. A client belongs
 to its creating loop. Each connection has one completion-notification thread,
 independent of RPC count; its native owner never runs Python.
 

@@ -79,7 +79,7 @@ node sensor {
 
 ---
 
-## 三、节点的 4 项配置与默认值
+## 三、节点配置与默认值
 
 | 节点配置项 | 默认值 | 可选值与适用场景 |
 | :--- | :--- | :--- |
@@ -87,6 +87,11 @@ node sensor {
 | **`codec`** | `schema_v1` | 默认 TLV 编码（支持增删 optional 字段平滑演进）；普通消息可选零 Tag 开销的 `positional_v1`（RPC 固定使用 `schema_v1`） |
 | **`handlers`** | `static` | 默认直接链接同名静态 C 函数（首参为 `<node>_node_t *`）；需运行时动态传回调表时选 `dynamic`（首参为 `void *user`） |
 | **`timeout_ms`** | `500` | 简化调用 `<node>_call_<rpc>()` 的默认超时毫秒数（范围 `1 .. INT32_MAX`） |
+| **`lease_ms`** | 不启用会话 | 指定 `1 .. INT32_MAX` 毫秒；客户端请求此租期，服务端以此为上限。双方协商后才能发消息或调用 RPC。 |
+| **`session_role`** | 从 RPC 方向推断 | 只有 `call` 时为 `client`，只有 `serve` 时为 `server`；两者都有或都没有时必须显式指定。 |
+| **`on_session_open`、`on_session_close`** | 静态服务端默认 `<node>_on_session_close`；其他钩子可省略 | 静态节点可指定 C 函数名；动态节点在 `<node>_handlers_t` 中传回调，不在 schema 中指定函数名。 |
+
+会话设置只在声明 `lease_ms` 时可用。例如 `node host { lease_ms = 500; call Read; }` 会生成带租约的客户端。Python SDK 的 `Udp(..., connect_timeout=0.5)` 将握手等待限制为半秒，默认 `None` 由租期决定。
 
 在路由声明上还可以直接绑定自定义静态函数名：
 - `recv Message = custom_on_msg;` / `serve Rpc = custom_on_rpc;`：自定义接收或服务钩子的 C 函数名。
@@ -100,7 +105,7 @@ node sensor {
 
 - **初始化**：
   - `n_bind(&node, transport)` 绑定驱动并自动分配非零实例号。持久链路可用 `n_bind_instance(&node, id, transport)` 指定实例号。
-  - `n_bind_sync(&node, tx_write)` 绑定整帧同步发送函数。纯接收节点省略回调。同步持久链路使用 `n_bind_sync_instance(&node, id, tx_write)`。
+  - `n_bind_sync(&node, tx_write)` 绑定整帧同步发送函数。仅无会话的纯接收节点省略回调。同步持久链路使用 `n_bind_sync_instance(&node, id, tx_write)`。
   - `handlers = dynamic` 节点在以上函数的参数末尾追加回调表和用户指针。
 - **发消息与调 RPC**：
   - `n_send_<msg>(&node, &value)`：返回 `WL_OK` 时已完成输入编码快照；若唯一的普通消息槽正忙，返回 `WL_ERR_WOULD_BLOCK`。
@@ -148,3 +153,5 @@ cargo fmt --manifest-path wlc/Cargo.toml --check
 cargo clippy --manifest-path wlc/Cargo.toml --all-targets --all-features -- -D warnings
 cargo test --manifest-path wlc/Cargo.toml --locked
 ```
+
+生成 C 代码的测试会使用包含 WLC 的 Wirelink 仓库，或与 WLC 同级的 `wirelink/` 仓库。目录布局不同时，请用 `WIRELINK_SOURCE_DIR` 指定 Wirelink 源码根目录。

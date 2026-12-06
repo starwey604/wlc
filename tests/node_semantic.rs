@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::fs;
-use wlc::node::{Framing, Handlers};
+use wlc::node::{Framing, Handlers, SessionRole};
 use wlc::{analyze_nodes, analyze_schema, generate_node_c, parse_schema};
 const MESSAGES: &str = "message Req @id(1) { uint32 value @id(1); } message Resp @id(2) { uint32 value @id(1); } message Tick @id(3) { uint32 value @id(1); }";
 fn nodes(tail: &str) -> Result<Vec<wlc::Node>, String> {
@@ -14,6 +14,7 @@ fn defaults_and_explicit_configuration_have_the_same_model() {
         .unwrap();
     let b=nodes("node sensor { serve Add(Req)->Resp; call Add; recv Tick @codec(schema_v1); send Tick; rx_slots=2; rx_unit_align=1; timeout_ms=500; framing=native; codec=schema_v1; handlers=static; }").unwrap();
     assert_eq!(a, b);
+    assert_eq!((a[0].lease_ms, a[0].session_role), (0, None));
     assert_eq!(a[0].framing, Framing::Native);
     assert_eq!(a[0].handlers, Handlers::Static);
     assert_eq!(wlc::node_identity(&a[0]), wlc::node_identity(&b[0]));
@@ -77,6 +78,127 @@ fn invalid_nodes_fail_before_generation() {
         assert!(nodes(tail).is_err(), "accepted {tail}");
     }
 }
+#[test]
+fn session_role_and_static_hooks_follow_the_rpc_direction() {
+    let client = nodes("node n { lease_ms=1; call F(Req)->Resp; }")
+        .unwrap()
+        .remove(0);
+    assert_eq!(client.session_role, Some(SessionRole::Client));
+    assert_eq!(client.on_session_close, None);
+    let server = nodes("node n { lease_ms=2147483647; serve F(Req)->Resp; }")
+        .unwrap()
+        .remove(0);
+    assert_eq!(server.lease_ms, i32::MAX as u32);
+    assert_eq!(server.session_role, Some(SessionRole::Server));
+    assert_eq!(
+        server.on_session_close.as_deref(),
+        Some("n_on_session_close")
+    );
+
+    let explicit = nodes("node n { lease_ms=1; session_role=client; call F(Req)->Resp; }").unwrap();
+    assert_eq!(client, explicit[0]);
+    let mixed =
+        nodes("node n { lease_ms=1; session_role=server; call F(Req)->Resp; serve F; }").unwrap();
+    assert_eq!(mixed[0].session_role, Some(SessionRole::Server));
+    for setting in [
+        "lease_ms=2",
+        "lease_ms=1; session_role=server",
+        "lease_ms=1; on_session_open=opened",
+        "lease_ms=1; on_session_close=closed",
+    ] {
+        let other = nodes(&format!("node n {{ {setting}; call F(Req)->Resp; }}")).unwrap();
+        assert_ne!(wlc::node_identity(&client), wlc::node_identity(&other[0]));
+    }
+}
+
+#[test]
+fn session_settings_require_an_unambiguous_role_and_valid_hooks() {
+    for routes in ["send Tick;", "recv Tick;", "call F(Req)->Resp; serve F;"] {
+        assert!(
+            nodes(&format!("node n {{ lease_ms=1; {routes} }}"))
+                .unwrap_err()
+                .contains("lease_ms requires session_role = client or server")
+        );
+    }
+    for setting in [
+        "on_session_open=opened",
+        "on_session_close=closed",
+        "session_role=client",
+    ] {
+        assert!(
+            nodes(&format!("node n {{ {setting}; }}"))
+                .unwrap_err()
+                .contains("session_role and session handlers require lease_ms")
+        );
+    }
+    for setting in [
+        "lease_ms=0",
+        "lease_ms=2147483648",
+        "lease_ms=4294967296",
+        "lease_ms=text",
+        "lease_ms=1; session_role=either",
+    ] {
+        assert!(nodes(&format!("node n {{ {setting}; serve F(Req)->Resp; }}")).is_err());
+    }
+    for symbol in ["switch", "_invalid", "wl_reserved"] {
+        assert!(
+            nodes(&format!(
+                "node n {{ lease_ms=1; serve F(Req)->Resp; on_session_open={symbol}; }}"
+            ))
+            .unwrap_err()
+            .contains("invalid or reserved C handler")
+        );
+    }
+    assert!(
+        nodes(
+            "node n { lease_ms=1; on_session_close=closed; handlers=dynamic; serve F(Req)->Resp; }"
+        )
+        .unwrap_err()
+        .contains("dynamic session handlers are supplied in n_handlers_t")
+    );
+}
+
+#[test]
+fn message_only_session_nodes_can_send_and_receive_control_frames() {
+    for (route, role, hooks) in [
+        (
+            "send",
+            "server",
+            "on_session_open=user; on_session_close=reason;",
+        ),
+        ("recv", "client", "handlers=dynamic;"),
+    ] {
+        let ast = parse_schema(&format!(
+            "message M @id(1){{}} node n {{ {route} M; session_role={role}; lease_ms=25; {hooks} }}"
+        ))
+        .unwrap();
+        let schema = analyze_schema(&ast).unwrap();
+        let nodes = analyze_nodes(&ast, &schema).unwrap();
+        let files = generate_node_c(&schema, &nodes, "test").unwrap().files;
+        let (h, c) = (&files["test.h"], &files["test.c"]);
+        for name in ["RX_FRAME_MAX", "TX_FRAME_MAX"] {
+            assert!(h.contains(&format!("#define N_{name} 12U")));
+        }
+        assert!(h.contains("wl_endpoint_session_t session;") && c.contains(".has_tx = 1"));
+        assert!(
+            files["test_manifest.json"]
+                .contains(&format!("\"lease_ms\":25,\"session_role\":\"{role}\""))
+        );
+        if role == "server" {
+            assert!(h.contains("void user(n_node_t *self, uint32_t peer_session);"));
+            assert!(h.contains("void reason(n_node_t *self, uint32_t peer_session, wl_session_close_reason_t reason);"));
+            assert!(c.contains("user((n_node_t *)wl_user, wl_peer)"));
+            assert!(c.contains("reason((n_node_t *)wl_user, wl_peer, wl_reason)"));
+        } else {
+            assert!(h.contains("wl_session_open_fn on_session_open;"));
+            assert!(h.contains("wl_session_close_fn on_session_close;"));
+            assert!(
+                c.contains(".on_close = self->handlers.on_session_close, .session_user = user")
+            );
+        }
+    }
+}
+
 #[test]
 fn bounds_include_rpc_metadata_and_received_nested_repeated() {
     for (size, valid) in [(2037, true), (2038, false)] {
@@ -145,6 +267,10 @@ fn imported_optional_versions_compose_rpc_and_nodes() {
 #[test]
 fn c_namespace_collisions_are_rejected_before_emission() {
     for source in [
+        "message SessionOpen @id(1){} node n {handlers=dynamic; lease_ms=5; session_role=client; recv SessionOpen;}",
+        "message M @id(1){} node n {lease_ms=5; session_role=server; recv M = n_on_session_close;}",
+        "message M @id(1){} node n {lease_ms=5; session_role=server; on_session_open=n_session_close;}",
+        "message M @id(1){} node n {lease_ms=5; session_role=server; on_session_close=m_t;}",
         "message NNode @id(1){} node n {}",
         "message M @id(1){} node n {recv M = m_t;}",
         "message M @id(1){} node n {recv M = n_route;}",

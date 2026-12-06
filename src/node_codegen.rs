@@ -35,6 +35,9 @@ fn body(model: &SemanticModel, id: u16, codec: CodecProfile) -> Result<u64, Node
         .filter(|n| *n <= 2048)
         .ok_or_else(|| NodeError("node messages need finite bounds <=2048".into()))
 }
+fn has_tx(n: &Node) -> bool {
+    !n.calls.is_empty() || !n.serves.is_empty() || !n.send_routes.is_empty() || n.lease_ms > 0
+}
 fn capacities(model: &SemanticModel, n: &Node) -> Result<Capacity, NodeError> {
     let mut c = Capacity::default();
     for r in &n.calls {
@@ -57,8 +60,9 @@ fn capacities(model: &SemanticModel, n: &Node) -> Result<Capacity, NodeError> {
     for r in &n.recv_routes {
         c.rx = c.rx.max(body(model, r.message_id, r.codec)? + 4);
     }
-    c.tx = c.request.max(c.reply).max(c.message).max(4);
-    c.rx = c.rx.max(4);
+    let minimum_frame = if n.lease_ms > 0 { 12 } else { 4 };
+    c.tx = c.request.max(c.reply).max(c.message).max(minimum_frame);
+    c.rx = c.rx.max(minimum_frame);
     if c.tx > 2052 || c.rx > 2052 {
         return Err(NodeError("node exceeds native frame limit 2052".into()));
     }
@@ -172,6 +176,16 @@ pub(crate) fn check_names(schema: &SemanticModel, nodes: &[Node]) -> Result<(), 
             }
         }
         let p = &n.name;
+        if n.lease_ms > 0 {
+            for (suffix, symbol) in [("open", &n.on_session_open), ("close", &n.on_session_close)] {
+                if n.handlers == Handlers::Dynamic {
+                    register(&mut handler_members, format!("on_session_{suffix}"))?;
+                } else if let Some(symbol) = symbol {
+                    register(&mut names, symbol.clone())?;
+                    register(&mut names, format!("{p}_session_{suffix}"))?;
+                }
+            }
+        }
         for suffix in [
             "REQUEST_FRAME_MAX",
             "REPLY_FRAME_MAX",
@@ -201,7 +215,7 @@ pub(crate) fn check_names(schema: &SemanticModel, nodes: &[Node]) -> Result<(), 
         if n.framing != Framing::Native {
             register(&mut names, format!("{p}_stream_ops"))?;
         }
-        if !n.calls.is_empty() || !n.serves.is_empty() || !n.send_routes.is_empty() {
+        if has_tx(n) {
             for suffix in ["tx_write_fn", "sync_write"] {
                 register(&mut names, format!("{p}_{suffix}"))?;
             }
@@ -330,8 +344,18 @@ fn node_metadata(n: &Node, c: Capacity) -> String {
     } else {
         String::new()
     };
+    let session = if n.lease_ms > 0 {
+        let role = n.session_role.expect("validated session role");
+        format!(
+            ",\"lease_ms\":{},\"session_role\":\"{}\"",
+            n.lease_ms,
+            role.name()
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{{\"name\":\"{}\",\"framing\":\"{}\",\"handlers\":\"{}\",\"timeout_ms\":{},\"rx_slots\":{},\"rx_unit_size\":{}{align},\"request_frame_capacity\":{},\"reply_frame_capacity\":{},\"message_frame_capacity\":{},\"rx_frame_capacity\":{},\"tx_frame_capacity\":{},\"rx_wire_capacity\":{},\"tx_wire_capacity\":{}}}",
+        "{{\"name\":\"{}\",\"framing\":\"{}\",\"handlers\":\"{}\",\"timeout_ms\":{},\"rx_slots\":{},\"rx_unit_size\":{}{align},\"request_frame_capacity\":{},\"reply_frame_capacity\":{},\"message_frame_capacity\":{},\"rx_frame_capacity\":{},\"tx_frame_capacity\":{},\"rx_wire_capacity\":{},\"tx_wire_capacity\":{}{session}}}",
         n.name,
         n.framing.name(),
         n.handlers.name(),
@@ -354,7 +378,7 @@ fn emit_node(schema: &SemanticModel, n: &Node, c: Capacity, h: &mut String, s: &
     let reply_stride = (c.reply + 3) & !3;
     let dynamic = n.handlers == Handlers::Dynamic;
     let stream = n.framing != Framing::Native;
-    let tx = !n.calls.is_empty() || !n.serves.is_empty() || !n.send_routes.is_empty();
+    let tx = has_tx(n);
     let connector = if n.framing == Framing::CobsCrc16 {
         "cobs_crc16"
     } else {
@@ -366,7 +390,11 @@ fn emit_node(schema: &SemanticModel, n: &Node, c: Capacity, h: &mut String, s: &
     }
     if dynamic {
         writeln!(h, "typedef struct {{").unwrap();
-        if n.serves.is_empty() && n.recv_routes.is_empty() {
+        if n.lease_ms > 0 {
+            h.push_str(
+                "  wl_session_open_fn on_session_open;\n  wl_session_close_fn on_session_close;\n",
+            );
+        } else if n.serves.is_empty() && n.recv_routes.is_empty() {
             h.push_str("  uint8_t _empty;\n");
         }
         for r in &n.serves {
@@ -386,6 +414,9 @@ fn emit_node(schema: &SemanticModel, n: &Node, c: Capacity, h: &mut String, s: &
         writeln!(h, "}} {p}_handlers_t;").unwrap();
     }
     writeln!(h, "struct {p}_node {{\n  wl_node_t node;").unwrap();
+    if n.lease_ms > 0 {
+        h.push_str("  wl_endpoint_session_t session;\n");
+    }
     if dynamic {
         writeln!(h, "  {p}_handlers_t handlers;").unwrap();
     }
@@ -459,6 +490,16 @@ wl_err_t {p}_bind_sync({p}_node_t *self{tx_arg}{extra});
 wl_err_t {p}_bind_sync_instance({p}_node_t *self, uint32_t instance{tx_arg}{extra});"
     )
     .unwrap();
+    if n.lease_ms > 0 && !dynamic {
+        if let Some(symbol) = &n.on_session_open {
+            writeln!(h, "void {symbol}({p}_node_t *self, uint32_t peer_session);").unwrap();
+            writeln!(s, "static void {p}_session_open(void *wl_user, uint32_t wl_peer) {{\n  {symbol}(({p}_node_t *)wl_user, wl_peer);\n}}").unwrap();
+        }
+        if let Some(symbol) = &n.on_session_close {
+            writeln!(h, "void {symbol}({p}_node_t *self, uint32_t peer_session, wl_session_close_reason_t reason);").unwrap();
+            writeln!(s, "static void {p}_session_close(void *wl_user, uint32_t wl_peer, wl_session_close_reason_t wl_reason) {{\n  {symbol}(({p}_node_t *)wl_user, wl_peer, wl_reason);\n}}").unwrap();
+        }
+    }
     for r in &n.recv_routes {
         if !dynamic {
             writeln!(
@@ -579,6 +620,20 @@ wl_err_t {p}_bind_sync_instance({p}_node_t *self, uint32_t instance{tx_arg}{extr
         if dynamic { "user" } else { "NULL" }
     )
     .unwrap();
+    if n.lease_ms > 0 {
+        let role = n.session_role.expect("validated session role");
+        let hook = |name: &str, symbol: &Option<String>| {
+            if dynamic {
+                format!("self->handlers.on_session_{name}")
+            } else if symbol.is_some() {
+                format!("{p}_session_{name}")
+            } else {
+                "NULL".into()
+            }
+        };
+        writeln!(s, "    .session = &self->session,\n    .session_config = {{ .role = WL_SESSION_{}, .lease_ms = {}U,\n      .on_open = {}, .on_close = {}, .session_user = {} }},",
+            role.name().to_ascii_uppercase(), n.lease_ms, hook("open", &n.on_session_open), hook("close", &n.on_session_close), if dynamic { "user" } else { "self" }).unwrap();
+    }
     if n.rx_unit_align > 1 {
         writeln!(s, "    .rx_unit_size = {upper}_RX_UNIT_SIZE,").unwrap();
     }

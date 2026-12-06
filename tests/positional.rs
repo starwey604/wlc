@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 use wlc::{analyze_schema, parse_schema};
 use wlc::{codegen::generate_c_for_nodes, node::analyze_nodes};
 const SCHEMA: &str = "version 1;
@@ -46,10 +48,7 @@ fn positional_public_vectors_preserve_the_full_legal_value_domain() {
         include_str!("fixtures/positional.c"),
     )
     .unwrap();
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_owned();
+    let root = wirelink_root();
     let mut cc = Command::new(std::env::var("CC").unwrap_or("cc".into()));
     cc.args(["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror"]);
     if std::env::var_os("WLC_TEST_SANITIZE").is_some() {

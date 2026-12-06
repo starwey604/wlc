@@ -17,7 +17,7 @@ class AsyncClient(_runtime.AsyncConnection):
         _runtime.asyncio.get_running_loop()
         if not isinstance(transport, Udp):
             raise TypeError("transport must be Udp")
-        native, error = _native.connect(*transport.peer, *transport.bind)
+        native, error = _native.connect(*transport.peer, *transport.bind, transport._connect_timeout_ms)
         if error is not None:
             _runtime._raise(error)
         assert native is not None

@@ -1,14 +1,9 @@
-use std::{fs, path::Path, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 
 use tempfile::tempdir;
 use wlc::{analyze_schema, generate_c, parse_schema};
-
-fn wirelink_include() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("include")
-}
 
 #[test]
 fn generated_bounded_views_are_zero_copy_and_enforce_byte_lengths() {
@@ -220,10 +215,10 @@ int main(void) {
             "-Werror",
             "-I",
         ])
-        .arg(wirelink_include())
+        .arg(wirelink_root().join("include"))
         .arg("-I")
         .arg(directory.path())
-        .arg(wirelink_include().parent().unwrap().join("src/codec.c"))
+        .arg(wirelink_root().join("src/codec.c"))
         .arg(directory.path().join("bounded_lengths.c"))
         .arg(directory.path().join("main.c"))
         .arg("-o")
@@ -260,7 +255,7 @@ int main() { return 0; }
             "-fsyntax-only",
             "-I",
         ])
-        .arg(wirelink_include())
+        .arg(wirelink_root().join("include"))
         .arg("-I")
         .arg(directory.path())
         .arg(directory.path().join("header.cpp"))

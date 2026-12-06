@@ -1,21 +1,10 @@
-use std::{fs, path::Path, process::Command};
+mod common;
+use common::wirelink_root;
+use std::{fs, process::Command};
 
 use proptest::prelude::*;
 use tempfile::tempdir;
 use wlc::{analyze_schema, generate_c, parse_schema};
-
-fn wirelink_root() -> std::path::PathBuf {
-    fs::canonicalize(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("include"),
-    )
-    .unwrap()
-    .parent()
-    .unwrap()
-    .to_path_buf()
-}
 
 fn macro_value(header: &str, name: &str) -> Option<u64> {
     let prefix = format!("#define {name} UINT64_C(");
