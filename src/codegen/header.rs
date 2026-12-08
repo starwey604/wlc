@@ -17,11 +17,17 @@ pub(super) fn emit_message_definition(output: &mut String, message: &MessageSymb
             let ident = c_identifier(&field.name);
             let ty = c_type(&field.ty);
             match field.cardinality {
-                Cardinality::Optional | Cardinality::Required => {
+                Cardinality::Optional | Cardinality::Required | Cardinality::BoundedRepeated(_) => {
                     if field.cardinality == Cardinality::Optional {
                         writeln!(output, "  bool has_{ident};").unwrap();
                     }
-                    match (field.ty.clone(), field.max_length) {
+                    let ident = if let Cardinality::BoundedRepeated(count) = field.cardinality {
+                        writeln!(output, "  size_t {ident}_count;").unwrap();
+                        format!("{ident}[{count}]")
+                    } else {
+                        ident
+                    };
+                    match (&field.ty, field.max_length) {
                         (ResolvedType::String, Some(max)) => {
                             let size = usize::from(max) + 1;
                             writeln!(

@@ -10,6 +10,21 @@ WLC validates single-file Wirelink schemas (`.wl`) containing messages, RPCs, an
 
 Please read [WLC README (简体中文)](README.md) or [Wirelink (简体中文)](../README.md) for the full Chinese documentation.
 
+## Send up to N elements without allocating
+
+`repeated CanFrame frames<16> @id(1);` generates `size_t frames_count;` and
+`can_frame_t frames[16];`. Set the count and fill that many elements. Zero
+sends nothing; each active element has its own Schema-v1 tag, just like an
+unbounded `repeated` field. By contrast, `packed float32 axes[3]` always
+contains exactly three elements under one tag.
+
+In `repeated bytes<64> chunks<8>`, each of up to eight chunks holds up to
+64 bytes. Strings work the same way, with lengths in UTF-8 bytes. Node routes
+require a finite bound for every element, including nested messages.
+C++ SDKs expose a vector and Python SDKs a tuple (empty by default).
+Positional-v1 does not support repeated fields. Changing the count bound is
+a schema compatibility change.
+
 ## Give a node an exclusive lease
 
 For a declared RPC `Read`, a pair can request and cap a lease independently:

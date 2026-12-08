@@ -227,11 +227,13 @@ fn build_message<'a>(
     for field in ordered {
         let encoding = field_encoding(field, profile);
         if profile == CodecProfile::PositionalV1
-            && (field.cardinality == Cardinality::Repeated
-                || matches!(
-                    encoding,
-                    ValueEncoding::Bytes | ValueEncoding::Utf8 | ValueEncoding::Message(_)
-                ))
+            && (matches!(
+                field.cardinality,
+                Cardinality::Repeated | Cardinality::BoundedRepeated(_)
+            ) || matches!(
+                encoding,
+                ValueEncoding::Bytes | ValueEncoding::Utf8 | ValueEncoding::Message(_)
+            ))
         {
             return Err(CodecPlanError(format!(
                 "positional-v1 does not support `{}.{}` (nested/repeated/bytes/string); select a tagged codec",
@@ -284,6 +286,14 @@ fn build_message<'a>(
                         (u64::from(field.number) << 3) | u64::from(wire),
                     ))
                     .ok_or_else(|| overflow(message, field))
+                })
+                .transpose()?;
+        }
+        if let Cardinality::BoundedRepeated(count) = field.cardinality {
+            body = body
+                .map(|n| {
+                    n.checked_mul(u64::from(count))
+                        .ok_or_else(|| overflow(message, field))
                 })
                 .transpose()?;
         }

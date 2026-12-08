@@ -70,7 +70,7 @@ pub(super) fn decoder(s: &mut String, p: &MessagePlan<'_>) {
         || fields.iter().any(|f| {
             matches!(
                 f.cardinality,
-                Cardinality::Optional | Cardinality::Packed(_)
+                Cardinality::Optional | Cardinality::Packed(_) | Cardinality::BoundedRepeated(_)
             )
         })
     {
@@ -119,14 +119,25 @@ pub(super) fn decoder(s: &mut String, p: &MessagePlan<'_>) {
         }
         s.push_str("  if (cursor != end) return WL_CODEC_ERR_MALFORMED;\n");
     } else {
-        if !fields.is_empty() {
+        if fields
+            .iter()
+            .any(|f| !matches!(f.cardinality, Cardinality::BoundedRepeated(_)))
+        {
             writeln!(s, "  uint64_t seen[{}] = {{0}};", fields.len().div_ceil(64)).unwrap();
         }
         s.push_str("  while (cursor != end) {\n    uint64_t key;\n    wl_codec_status_t status = wl_codec_getv(&cursor, end, &key);\n    if (status != WL_CODEC_OK) return status;\n    uint64_t number = key >> 3U;\n    uint8_t wire = (uint8_t)(key & 7U);\n    if (!number || number > UINT16_MAX || (wire != 0U && wire != 1U && wire != 2U && wire != 5U)) return WL_CODEC_ERR_MALFORMED;\n    switch ((uint16_t)number) {\n");
         for (i, (f, k)) in fields.iter().zip(&p.keys).enumerate() {
             let word = i / 64;
             let bit = 1u64 << (i % 64);
-            writeln!(s, "    case {}U: {{\n      if (wire != {}U) return WL_CODEC_ERR_WIRE_TYPE;\n      if (seen[{word}] & UINT64_C({bit})) return WL_CODEC_ERR_DUPLICATE_FIELD;\n      seen[{word}] |= UINT64_C({bit});",f.number,k.wire).unwrap();
+            writeln!(
+                s,
+                "    case {}U: {{\n      if (wire != {}U) return WL_CODEC_ERR_WIRE_TYPE;",
+                f.number, k.wire
+            )
+            .unwrap();
+            if !matches!(f.cardinality, Cardinality::BoundedRepeated(_)) {
+                writeln!(s, "      if (seen[{word}] & UINT64_C({bit})) return WL_CODEC_ERR_DUPLICATE_FIELD;\n      seen[{word}] |= UINT64_C({bit});").unwrap();
+            }
             read_field(s, f, false, false);
             s.push_str("      break;\n    }\n");
         }
@@ -152,7 +163,16 @@ pub(super) fn decoder(s: &mut String, p: &MessagePlan<'_>) {
 
 fn read_field(s: &mut String, f: &FieldSymbol, positional: bool, scalar_shape: bool) {
     let id = c_identifier(&f.name);
-    let dst = format!("out->{id}");
+    let dst = if let Cardinality::BoundedRepeated(count) = f.cardinality {
+        writeln!(
+            s,
+            "      if (out->{id}_count >= {count}U) return WL_CODEC_ERR_CAPACITY;"
+        )
+        .unwrap();
+        format!("out->{id}[out->{id}_count]")
+    } else {
+        format!("out->{id}")
+    };
     let get_len = "      uint64_t n;\n      wl_codec_status_t st = wl_codec_getv(&cursor, end, &n);\n      if (st != WL_CODEC_OK) return st;\n";
     if let Cardinality::Packed(count) | Cardinality::RequiredPacked(count) = f.cardinality {
         let width = fixed_width(&f.ty).unwrap();
@@ -178,6 +198,9 @@ fn read_field(s: &mut String, f: &FieldSymbol, positional: bool, scalar_shape: b
             "      ",
             positional && (scalar_shape || f.ty != ResolvedType::Bool),
         );
+    }
+    if matches!(f.cardinality, Cardinality::BoundedRepeated(_)) {
+        writeln!(s, "      ++out->{id}_count;").unwrap();
     }
     if matches!(
         f.cardinality,

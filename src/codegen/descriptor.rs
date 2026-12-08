@@ -231,6 +231,28 @@ pub(super) fn emit_descriptor(
     }
 }
 
+// Inline storage can push later members beyond the descriptor ABI's 16-bit
+// offsets. Let the target C compiler check its actual padding and alignment.
+pub(super) fn check_inline_layout(out: &mut String, message: &MessageSymbol) {
+    let ty = type_name(&message.name);
+    let last = message.fields.last().expect("inline array layout");
+    let mut member = c_identifier(&last.name);
+    if last.cardinality == Cardinality::Repeated {
+        member.push_str("_capacity");
+    }
+    writeln!(out, "_Static_assert(offsetof({ty}_t, {member}) <= UINT16_MAX, \"{ty}: codec field offset exceeds 16 bits\");").unwrap();
+    for field in &message.fields {
+        if matches!(
+            field.cardinality,
+            Cardinality::Repeated | Cardinality::BoundedRepeated(_)
+        ) && matches!(field.ty, ResolvedType::Message { .. })
+        {
+            let member = c_identifier(&field.name);
+            writeln!(out, "_Static_assert(sizeof((({ty}_t *)0)->{member}[0]) <= UINT32_MAX, \"{ty}.{member}: codec stride exceeds 32 bits\");").unwrap();
+        }
+    }
+}
+
 fn format_field_entry(
     plan: &MessagePlan<'_>,
     msg_name: &str,
@@ -254,6 +276,7 @@ fn format_field_entry(
         Cardinality::Optional => "WL_CODEC_CARD_OPTIONAL",
         Cardinality::Required => "WL_CODEC_CARD_REQUIRED",
         Cardinality::Repeated => "WL_CODEC_CARD_REPEATED",
+        Cardinality::BoundedRepeated(_) => "WL_CODEC_CARD_BOUNDED_REPEATED",
         Cardinality::Packed(_) => "WL_CODEC_CARD_PACKED",
         Cardinality::RequiredPacked(_) => "WL_CODEC_CARD_REQUIRED_PACKED",
     };
@@ -268,11 +291,21 @@ fn format_field_entry(
         Cardinality::Optional | Cardinality::Packed(_)
     ) {
         format!("(uint16_t)offsetof({ty}_t, has_{ident})")
+    } else if matches!(field.cardinality, Cardinality::BoundedRepeated(_))
+        && field.max_length.is_some()
+    {
+        format!("(uint16_t)(offsetof({ty}_t, {ident}[0].data) - offsetof({ty}_t, {ident}[0]))")
     } else {
         "0U".to_owned()
     };
     let value_offset = format!("(uint16_t)offsetof({ty}_t, {ident})");
     let (count_offset, capacity_offset, element_stride, max_length) = match field.cardinality {
+        Cardinality::BoundedRepeated(count) => (
+            format!("(uint16_t)offsetof({ty}_t, {ident}_count)"),
+            format!("{count}U"),
+            format!("(uint32_t)sizeof((({ty}_t *)0)->{ident}[0])"),
+            field.max_length.unwrap_or(0),
+        ),
         Cardinality::Repeated => (
             format!("(uint16_t)offsetof({ty}_t, {ident}_count)"),
             format!("(uint16_t)offsetof({ty}_t, {ident}_capacity)"),
@@ -359,7 +392,10 @@ fn scalar_metrics(ty: &ResolvedType) -> (u8, u8) {
 pub(crate) fn field_descriptor_data(
     field: &FieldSymbol,
 ) -> (&'static str, i64, u64, String, String) {
-    let inline = !matches!(field.cardinality, Cardinality::Repeated) && field.max_length.is_some();
+    let inline = matches!(
+        field.cardinality,
+        Cardinality::Optional | Cardinality::Required | Cardinality::BoundedRepeated(_)
+    ) && field.max_length.is_some();
     let kind = match &field.ty {
         ResolvedType::Bool => "WL_CODEC_KIND_BOOL",
         ResolvedType::Uint8 | ResolvedType::Uint16 | ResolvedType::Uint32 => "WL_CODEC_KIND_UINT32",

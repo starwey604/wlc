@@ -77,6 +77,8 @@ node sensor {
 
 - **有界内联变长字段**：节点路由消息中的变长字符串与字节块需声明容量上限（如 `string<31>`、`bytes<64>`），数据作为定长数组直接内嵌在生成的 C 结构体中，并提供 `<msg>_set_<field>()` 容量检查 setter。接收回调中的消息指针仅在回调期间有效；因为有界字段全部内联，只需 `*saved = *msg` 按值赋值结构体即可跨回调完整保存。
 
+- **有界内联数组**：`repeated CanFrame frames<16> @id(1);` 生成 `size_t frames_count;` 和 `can_frame_t frames[16];`。填写前 `frames_count` 个元素即可；元素数可为 0，而 `packed float32 axes[3]` 必须恰好有 3 个元素。`repeated string<16> tags<8>` 表示最多 8 个标签、每个最多 16 个 UTF-8 字节；`bytes<M>` 同理。每个元素按普通 `repeated` 写入自己的 Tag，空数组不占载荷。仅支持 `schema_v1`；节点要求元素本身也有界。C++ SDK 使用 vector，Python SDK 使用 tuple，默认均为空。更改数组上限属于不兼容修改。
+
 ---
 
 ## 三、节点配置与默认值

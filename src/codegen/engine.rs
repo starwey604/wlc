@@ -115,8 +115,15 @@ pub(super) fn emit_source(
         }
     }
 
+    let mut inline_array_layouts = BTreeSet::new();
     let mut has_repeated_map: HashMap<u16, bool> = HashMap::new();
     for plan in &plans {
+        if plan.message.fields.iter().any(|f| {
+            matches!(f.cardinality, Cardinality::BoundedRepeated(_))
+                || matches!(f.ty, ResolvedType::Message { id, .. } if inline_array_layouts.contains(&id))
+        }) {
+            inline_array_layouts.insert(plan.message.id);
+        }
         let has_rep = plan.message.fields.iter().any(|field| {
             field.cardinality == Cardinality::Repeated
                 || matches!(
@@ -146,6 +153,9 @@ pub(super) fn emit_source(
                 Kind::DirectPacked => dir.decode || plan.profile == CodecProfile::PositionalV1,
                 Kind::DirectFixed(_) => plan.profile == CodecProfile::PositionalV1,
             };
+            if emit_fields && inline_array_layouts.contains(&plan.message.id) {
+                descriptor::check_inline_layout(&mut source, plan.message);
+            }
             let is_child = referenced_as_child.contains(&plan.message.id);
             descriptor::emit_descriptor(
                 &mut source,

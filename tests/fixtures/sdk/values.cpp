@@ -89,4 +89,29 @@ int main() {
     assert(std::memcmp(&raw.single,&single,4)==0 && std::memcmp(&raw.double_,&real,8)==0 && std::memcmp(raw.doubles->data(),packed,16)==0);
   }
 
+  device::CanBatch batch{};
+  batch.frames = {{42, {0, 255}}, {43, {}}};
+  batch.faults = {0, 65535};
+  batch.tags = {"abc", ""};
+  batch.chunks = {{}, {1, 0, 255}};
+  batch.modes = {device::Mode::MODE_ACTIVE};
+  batch.flags = {false, true};
+  batch.samples = {-0.0F, 1.5F};
+  can_batch_t cb{};
+  cb.tags[0].data[3] = 'X';
+  assert(device::wlc_detail::to_c(batch, cb));
+  assert(cb.tags[0].data[3] == 0 && cb.frames_count == 2);
+  const auto saved = device::wlc_detail::from_c(cb);
+  assert(saved.frames[0].bus_id == 42 && saved.frames[0].payload == batch.frames[0].payload);
+  assert(saved.frames[1].payload.empty() && saved.faults == batch.faults);
+  assert(saved.tags == batch.tags && saved.chunks == batch.chunks && saved.modes == batch.modes);
+  assert(saved.flags == batch.flags && saved.samples == batch.samples && std::signbit(saved.samples[0]));
+  batch.frames.emplace_back();
+  assert(!device::wlc_detail::to_c(batch, cb));
+  batch.frames.clear();
+  batch.tags[0] = "long";
+  assert(!device::wlc_detail::to_c(batch, cb));
+  batch.tags.clear();
+  batch.chunks[0].resize(4);
+  assert(!device::wlc_detail::to_c(batch, cb));
 }

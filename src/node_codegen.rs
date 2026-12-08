@@ -88,7 +88,22 @@ pub(crate) fn check_names(schema: &SemanticModel, nodes: &[Node]) -> Result<(), 
                 ] {
                     register(&mut names, format!("{}_{suffix}", upper_snake(&m.name)))?;
                 }
+                let mut members = BTreeSet::new();
                 for f in &m.fields {
+                    let id = c_identifier(&f.name);
+                    register(&mut members, id.clone())?;
+                    match f.cardinality {
+                        Cardinality::Repeated | Cardinality::BoundedRepeated(_) => {
+                            register(&mut members, format!("{id}_count"))?;
+                            if f.cardinality == Cardinality::Repeated {
+                                register(&mut members, format!("{id}_capacity"))?;
+                            }
+                        }
+                        Cardinality::Optional | Cardinality::Packed(_) => {
+                            register(&mut members, format!("has_{id}"))?;
+                        }
+                        _ => {}
+                    }
                     if f.max_length.is_some()
                         && matches!(f.cardinality, Cardinality::Required | Cardinality::Optional)
                     {

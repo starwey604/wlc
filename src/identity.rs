@@ -134,6 +134,10 @@ fn hash_cardinality(hash: &mut StableHash, cardinality: Cardinality) {
     match cardinality {
         Cardinality::Optional => hash.u8(1),
         Cardinality::Repeated => hash.u8(2),
+        Cardinality::BoundedRepeated(count) => {
+            hash.u8(6);
+            hash.u16(count);
+        }
         Cardinality::Packed(count) => {
             hash.u8(3);
             hash.u16(count);

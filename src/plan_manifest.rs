@@ -59,7 +59,11 @@ pub fn generate_node_plan_manifest(
                 if i != 0 {
                     out.push(',');
                 }
-                write!(out,"{{\"id\":{},\"cardinality\":\"{}\",\"encoding\":\"{}\",\"presence_bit\":{},\"wire_type\":{},\"max_length\":{},\"packed_count\":{}}}",f.field.number,cardinality(f.field.cardinality),encoding(f.encoding),number(f.presence_bit.map(|n|n as u64)),number(f.wire_type.map(u64::from)),number(f.field.max_length.map(u64::from)),number(match f.field.cardinality { Cardinality::Packed(n)|Cardinality::RequiredPacked(n)=>Some(u64::from(n)),_=>None })).unwrap();
+                write!(out,"{{\"id\":{},\"cardinality\":\"{}\",\"encoding\":\"{}\",\"presence_bit\":{},\"wire_type\":{},\"max_length\":{},\"packed_count\":{}",f.field.number,cardinality(f.field.cardinality),encoding(f.encoding),number(f.presence_bit.map(|n|n as u64)),number(f.wire_type.map(u64::from)),number(f.field.max_length.map(u64::from)),number(match f.field.cardinality { Cardinality::Packed(n)|Cardinality::RequiredPacked(n)=>Some(u64::from(n)),_=>None })).unwrap();
+                if let Cardinality::BoundedRepeated(n) = f.field.cardinality {
+                    write!(out, ",\"max_count\":{n}").unwrap();
+                }
+                out.push('}');
             }
             out.push_str("]}");
         }
@@ -88,6 +92,7 @@ fn cardinality(value: Cardinality) -> &'static str {
     match value {
         Cardinality::Optional => "optional",
         Cardinality::Required => "required",
+        Cardinality::BoundedRepeated(_) => "bounded_repeated",
         Cardinality::Repeated => "repeated",
         Cardinality::Packed(_) => "packed",
         Cardinality::RequiredPacked(_) => "required_packed",

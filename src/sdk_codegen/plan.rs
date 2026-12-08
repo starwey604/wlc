@@ -268,6 +268,13 @@ pub(super) fn optional(field: &FieldSymbol) -> bool {
     )
 }
 
+pub(super) fn max_count(field: &FieldSymbol) -> Option<u16> {
+    match field.cardinality {
+        Cardinality::BoundedRepeated(n) => Some(n),
+        _ => None,
+    }
+}
+
 pub(super) fn count(field: &FieldSymbol) -> Option<u16> {
     match field.cardinality {
         Cardinality::Packed(n) | Cardinality::RequiredPacked(n) => Some(n),
@@ -337,6 +344,9 @@ pub(super) fn field_cpp(field: &FieldSymbol) -> String {
     let mut ty = scalar_cpp(&field.ty);
     if let Some(n) = count(field) {
         ty = format!("std::array<{ty}, {n}>");
+    }
+    if max_count(field).is_some() {
+        ty = format!("std::vector<{ty}>");
     }
     if optional(field) {
         ty = format!("std::optional<{ty}>");

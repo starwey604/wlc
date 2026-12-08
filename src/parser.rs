@@ -416,6 +416,13 @@ impl Parser {
             } else {
                 Cardinality::Packed(count.value)
             }
+        } else if cardinality == Cardinality::Repeated
+            && matches!(self.current().kind, TokenKind::Less)
+        {
+            self.advance();
+            let bound = self.positive_u16("repeated element bound")?;
+            self.expect_symbol(TokenKind::Greater, "`>` after repeated element bound")?;
+            Cardinality::BoundedRepeated(bound.value)
         } else {
             cardinality
         };
@@ -425,7 +432,7 @@ impl Parser {
             if cardinality != Cardinality::Optional {
                 let kind = match cardinality {
                     Cardinality::Required | Cardinality::RequiredPacked(_) => "required",
-                    Cardinality::Repeated => "repeated",
+                    Cardinality::Repeated | Cardinality::BoundedRepeated(_) => "repeated",
                     Cardinality::Packed(_) => "packed",
                     Cardinality::Optional => unreachable!(),
                 };

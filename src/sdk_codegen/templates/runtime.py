@@ -2,6 +2,7 @@
 """Private support copied into each generated SDK; no shared runtime wheel is needed."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 import math
@@ -152,6 +153,14 @@ def array(value: tuple[Any, ...], name: str, count: int) -> tuple[Any, ...]:
     if len(value) != count:
         raise ValueError(f"{name} must contain exactly {count} elements")
     return tuple(value)
+
+
+def bounded_array(value: Sequence[Any], name: str, max_len: int) -> Sequence[Any]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        raise TypeError(f"{name} must be a sequence of elements")
+    if len(value) > max_len:
+        raise ValueError(f"{name} must contain at most {max_len} elements")
+    return value
 
 
 def message(value: Any, name: str, cls: type) -> Any:

@@ -360,3 +360,64 @@ fn schema_limits_cover_both_directions_and_control_ids() {
         assert!(nodes(&schema(8, 4)).is_err());
     }
 }
+
+#[test]
+fn bounded_repeated_cardinality_is_part_of_compatibility_and_node_budgets() {
+    let model = |field: &str| {
+        analyze_schema(&parse_schema(&format!("message M @id(1) {{ {field} @id(16); }}")).unwrap())
+            .unwrap()
+    };
+    let bounded = model("repeated fixed32 items<4>");
+    for field in [
+        "repeated fixed32 items",
+        "repeated fixed32 items<3>",
+        "packed fixed32 items[4]",
+    ] {
+        let other = model(field);
+        assert_ne!(wlc::schema_identity(&bounded), wlc::schema_identity(&other));
+        assert!(wlc::check_compatibility(&bounded, &other).is_err());
+    }
+    for (field, diagnostic) in [
+        (
+            "required repeated uint8 x<4> @id(1)",
+            "required fields cannot be repeated",
+        ),
+        (
+            "repeated uint8 x<1> @id(1) [default = 1]",
+            "repeated fields cannot declare a default",
+        ),
+        ("repeated uint8 x<0> @id(1)", "repeated element bound"),
+        ("repeated uint8 x<65536> @id(1)", "repeated element bound"),
+    ] {
+        assert!(
+            parse_schema(&format!("message M @id(1) {{ {field}; }}"))
+                .unwrap_err()
+                .to_string()
+                .contains(diagnostic)
+        );
+    }
+    let route = |ty: &str, config: &str| {
+        nodes(&format!(
+            "message Batch @id(4) {{ repeated {ty} items<4> @id(16); }} node n {{ {config} recv Batch; }}"
+        ))
+    };
+    assert!(route("fixed32", "max_payload=24;").is_ok());
+    assert!(
+        route("fixed32", "max_payload=23;")
+            .unwrap_err()
+            .contains("24 bytes")
+    );
+    assert!(
+        route("fixed32", "codec=positional_v1;")
+            .unwrap_err()
+            .contains("positional-v1 does not support")
+    );
+    assert!(
+        route("bytes", "")
+            .unwrap_err()
+            .contains("finite encoded bound")
+    );
+    let manifest = wlc::plan_manifest::generate_node_plan_manifest(&bounded, &[]).unwrap();
+    assert!(manifest.contains("\"cardinality\":\"bounded_repeated\""));
+    assert!(manifest.contains("\"packed_count\":null,\"max_count\":4"));
+}

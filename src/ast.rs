@@ -81,6 +81,7 @@ pub enum Cardinality {
     Optional,
     Required,
     Repeated,
+    BoundedRepeated(u16),
     /// One optional, length-delimited occurrence containing exactly `count`
     /// fixed-width numeric elements.
     Packed(u16),

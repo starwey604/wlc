@@ -222,7 +222,8 @@ fn rejects_unsafe_project_options() {
 #[test]
 fn cpp_values_round_trip_through_the_real_c_codec() {
     let directory = tempdir().unwrap();
-    let sdk = sdk(SCHEMA, "").unwrap();
+    let schema = format!("{SCHEMA}\n{}", include_str!("fixtures/sdk/batch.wl"));
+    let sdk = sdk(&schema, "").unwrap();
     write_sdk(&sdk, directory.path());
     fs::write(
         directory.path().join("test.cpp"),
@@ -234,6 +235,41 @@ fn cpp_values_round_trip_through_the_real_c_codec() {
         include_str!("fixtures/sdk/bridge.c"),
     )
     .unwrap();
+    let python = Command::new("python3")
+        .arg("-c")
+        .arg(
+            r#"
+import sys, types
+native = types.ModuleType("device_sdk._native")
+native.core_version, native.codegen_contract, native.binding_api = "test", "1", 3
+sys.modules[native.__name__] = native
+from device_sdk import CanBatch, CanFrame, Mode
+frame = CanFrame(42, b"abc")
+batch = CanBatch(0, frames=[frame, frame], faults=range(2), modes=[1],
+                tags=["电", ""], chunks=[b"", bytearray(b"abc")], samples=[1.5], flags=[True])
+assert CanBatch(0).frames == () and batch.frames == (frame, frame)
+assert batch.modes == (Mode.MODE_ACTIVE,) and batch.chunks == (b"", b"abc")
+assert batch._to_native()[0] == ((42, b"abc"), (42, b"abc"))
+assert CanBatch._from_native(batch._to_native()) == batch
+for kwargs, error in [
+    ({"frames": [frame]*3}, ValueError), ({"frames": [42]}, TypeError),
+    ({"tags": ["abcd"]}, ValueError), ({"chunks": [b"long"]}, ValueError),
+    ({"faults": [65536]}, ValueError), ({"tags": "ab"}, TypeError),
+    ({"faults": b"12"}, TypeError), ({"faults": bytearray(2)}, TypeError),
+]:
+    try: CanBatch(0, **kwargs)
+    except error: pass
+    else: raise AssertionError(kwargs)
+"#,
+        )
+        .env("PYTHONPATH", directory.path().join("python"))
+        .output()
+        .unwrap();
+    assert!(
+        python.status.success(),
+        "{}",
+        String::from_utf8_lossy(&python.stderr)
+    );
     let root = wirelink_root();
     let mut cc = Command::new("cc");
     cc.args([

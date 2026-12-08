@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{collections::BTreeMap, fmt::Write};
 
-use super::plan::{Plan, count, enum_name, field_cpp, identifier, optional, scalar_cpp, type_name};
+use super::plan::{
+    Plan, count, enum_name, field_cpp, identifier, max_count, optional, scalar_cpp, type_name,
+};
 use crate::{
     codegen::{c_identifier, type_name as c_type_name},
     semantic::{FieldDefault, FieldSymbol, ResolvedType},
@@ -115,31 +117,19 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
                     .unwrap();
                 }
             } else {
-                match &field.ty {
-                    ResolvedType::String | ResolvedType::Bytes => {
-                        writeln!(values, "    if ({expr}.size() > {}U) return false;\n    output.{cf}.length = {expr}.size();\n    std::copy({expr}.begin(), {expr}.end(), output.{cf}.data);", field.max_length.unwrap()).unwrap();
-                    }
-                    ResolvedType::Message { .. } => {
-                        writeln!(values, "    if (!to_c({expr}, output.{cf})) return false;")
-                            .unwrap();
-                    }
-                    ResolvedType::Enum { .. } => {
-                        writeln!(
-                            values,
-                            "    output.{cf} = static_cast<std::int32_t>({expr});"
-                        )
-                        .unwrap();
-                    }
-                    ResolvedType::Float32 | ResolvedType::Float64 => {
-                        writeln!(
-                            values,
-                            "    std::memcpy(&output.{cf}, &({expr}), sizeof(output.{cf}));"
-                        )
-                        .unwrap();
-                    }
-                    _ => {
-                        writeln!(values, "    output.{cf} = {expr};").unwrap();
-                    }
+                let dest = format!("output.{cf}");
+                if let Some(n) = max_count(field) {
+                    writeln!(values, "    if ({expr}.size() > {n}U) return false;\n    for (std::size_t i = 0; i < {expr}.size(); ++i) {{").unwrap();
+                    to_c_element(
+                        &mut values,
+                        field,
+                        &format!("{expr}[i]"),
+                        &format!("{dest}[i]"),
+                        "      ",
+                    );
+                    writeln!(values, "    }}\n    output.{cf}_count = {expr}.size();").unwrap();
+                } else {
+                    to_c_element(&mut values, field, &expr, &dest, "    ");
                 }
             }
             values.push_str("  }\n");
@@ -170,31 +160,18 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
                     writeln!(values, "    std::copy_n(input.{cf}, {n}, {dest}.begin());").unwrap();
                 }
             } else {
-                match &field.ty {
-                    ResolvedType::String | ResolvedType::Bytes => {
-                        writeln!(values, "    {dest}.assign(input.{cf}.data, input.{cf}.data + input.{cf}.length);").unwrap();
+                let src = format!("input.{cf}");
+                if max_count(field).is_some() {
+                    writeln!(values, "    {dest}.reserve({src}_count);\n    for (std::size_t i = 0; i < {src}_count; ++i) {{").unwrap();
+                    if field.ty == ResolvedType::Bool {
+                        writeln!(values, "      {dest}.push_back({src}[i]);").unwrap();
+                    } else {
+                        writeln!(values, "      auto& item = {dest}.emplace_back();").unwrap();
+                        from_c_element(&mut values, field, &format!("{src}[i]"), "item", "      ");
                     }
-                    ResolvedType::Message { .. } => {
-                        writeln!(values, "    {dest} = from_c(input.{cf});").unwrap();
-                    }
-                    ResolvedType::Enum { .. } => {
-                        writeln!(
-                            values,
-                            "    {dest} = static_cast<{}>(input.{cf});",
-                            scalar_cpp(&field.ty)
-                        )
-                        .unwrap();
-                    }
-                    ResolvedType::Float32 | ResolvedType::Float64 => {
-                        writeln!(
-                            values,
-                            "    std::memcpy(&({dest}), &input.{cf}, sizeof(input.{cf}));"
-                        )
-                        .unwrap();
-                    }
-                    _ => {
-                        writeln!(values, "    {dest} = input.{cf};").unwrap();
-                    }
+                    values.push_str("    }\n");
+                } else {
+                    from_c_element(&mut values, field, &src, &dest, "    ");
                 }
             }
             values.push_str("  }\n");
@@ -324,6 +301,70 @@ wirelink::Result<wirelink::Operation<{resp}>> Client::{method}_async(const {req}
     }
     writeln!(source, "}} // namespace {name}").unwrap();
     files.insert("src/client.cpp".into(), source);
+}
+
+fn to_c_element(values: &mut String, field: &FieldSymbol, expr: &str, dest: &str, indent: &str) {
+    match &field.ty {
+        ResolvedType::String | ResolvedType::Bytes => {
+            writeln!(values, "{indent}if ({expr}.size() > {}U) return false;\n{indent}{dest}.length = {expr}.size();\n{indent}std::copy({expr}.begin(), {expr}.end(), {dest}.data);", field.max_length.unwrap()).unwrap();
+            if field.ty == ResolvedType::String {
+                writeln!(values, "{indent}{dest}.data[{dest}.length] = '\\0';").unwrap();
+            }
+        }
+        ResolvedType::Message { .. } => {
+            writeln!(values, "{indent}if (!to_c({expr}, {dest})) return false;").unwrap();
+        }
+        ResolvedType::Enum { .. } => {
+            writeln!(
+                values,
+                "{indent}{dest} = static_cast<std::int32_t>({expr});"
+            )
+            .unwrap();
+        }
+        ResolvedType::Float32 | ResolvedType::Float64 => {
+            writeln!(
+                values,
+                "{indent}std::memcpy(&{dest}, &({expr}), sizeof({dest}));"
+            )
+            .unwrap();
+        }
+        _ => {
+            writeln!(values, "{indent}{dest} = {expr};").unwrap();
+        }
+    }
+}
+
+fn from_c_element(values: &mut String, field: &FieldSymbol, src: &str, dest: &str, indent: &str) {
+    match &field.ty {
+        ResolvedType::String | ResolvedType::Bytes => {
+            writeln!(
+                values,
+                "{indent}{dest}.assign({src}.data, {src}.data + {src}.length);"
+            )
+            .unwrap();
+        }
+        ResolvedType::Message { .. } => {
+            writeln!(values, "{indent}{dest} = from_c({src});").unwrap();
+        }
+        ResolvedType::Enum { .. } => {
+            writeln!(
+                values,
+                "{indent}{dest} = static_cast<{}>({src});",
+                scalar_cpp(&field.ty)
+            )
+            .unwrap();
+        }
+        ResolvedType::Float32 | ResolvedType::Float64 => {
+            writeln!(
+                values,
+                "{indent}std::memcpy(&({dest}), &{src}, sizeof({src}));"
+            )
+            .unwrap();
+        }
+        _ => {
+            writeln!(values, "{indent}{dest} = {src};").unwrap();
+        }
+    }
 }
 
 fn default_cpp(field: &FieldSymbol) -> String {

@@ -575,3 +575,65 @@ int main(void) {
     schema.push_str("uint8 overflow @id(65535); }");
     assert!(analyze_schema(&parse_schema(&schema).unwrap()).is_err());
 }
+
+#[test]
+fn bounded_batch_is_tagged_per_element_and_decodes_into_inline_storage() {
+    compile(
+        r#"enum BusMode @id(1) { ACTIVE = 1; }
+message CanFrame @id(2) { uint16 bus_id @id(1); bytes<8> data @id(2); }
+message CanBatch @id(3) {
+  uint16 dropped @id(1);
+  repeated CanFrame frames<16> @id(2);
+  repeated BusMode modes<2> @id(3);
+  repeated bytes<3> chunks<2> @id(4);
+  repeated string<2> tags<2> @id(5);
+  repeated uint16 faults<2> @id(16);
+}"#,
+        r#"#include <assert.h>
+#include "plan.c"
+
+_Static_assert(CAN_BATCH_MAX_ENCODED_SIZE == 4 + 16 * (2 + 14) + 2 * (1 + 5) +
+               2 * (2 + 3) + 2 * (2 + 2) + 2 * (2 + 3), "each occurrence has a key");
+int main(void) {
+  can_batch_t src = {.dropped = 1U, .frames_count = 16U, .modes_count = 2U,
+      .modes = {ACTIVE, -9}, .chunks_count = 2U, .chunks = {{0U,{0}}, {3U,{1,0,255}}},
+      .tags_count = 2U, .tags = {{2U,"ok"}, {0U,""}}, .faults_count = 2U, .faults = {1U, 2U}};
+  for (unsigned i = 0; i < 16; ++i) {
+    src.frames[i].bus_id = (uint16_t)(i + 256U);
+    src.frames[i].data.length = 1U;
+    src.frames[i].data.data[0] = (uint8_t)i;
+  }
+  uint8_t wire[CAN_BATCH_MAX_ENCODED_SIZE + 3U];
+  size_t n;
+  assert(can_batch_encode(&src, wire, sizeof(wire), &n) == WL_CODEC_OK);
+  const uint8_t suffix[] = {0x80U, 1U, 1U, 0x80U, 1U, 2U};
+  assert(n == can_batch_encoded_size(&src) && memcmp(wire+n-sizeof(suffix), suffix, sizeof(suffix)) == 0);
+  assert(!can_batch_desc.has_repeated);
+  for (int local = 0; local <= 1; ++local) {
+    can_batch_t out;
+    memset(&out, 0xA5, sizeof(out));
+    assert((local ? wl_codec_decode_local(&can_batch_desc, wire, n, &out)
+                  : can_batch_decode(wire, n, &out)) == WL_CODEC_OK);
+    assert(out.dropped == 1 && out.frames_count == 16 && out.frames[15].bus_id == 271);
+    assert(out.frames[15].data.length == 1 && out.frames[15].data.data[0] == 15);
+    assert(out.modes_count == 2 && out.modes[1] == -9);
+    assert(out.faults_count == 2 && out.faults[1] == 2);
+    assert(out.chunks_count == 2 && out.chunks[0].length == 0 && out.chunks[1].data[2] == 255);
+    assert(out.tags_count == 2 && strcmp(out.tags[0].data, "ok") == 0 && out.tags[1].data[0] == 0);
+    memcpy(wire+n, suffix, 3);
+    uint8_t before[sizeof(out)];
+    memcpy(before, &out, sizeof(out));
+    assert((local ? wl_codec_decode_local(&can_batch_desc, wire, n+3, &out)
+                  : can_batch_decode(wire, n+3, &out)) == WL_CODEC_ERR_CAPACITY);
+    if (!local) assert(memcmp(before, &out, sizeof(out)) == 0);
+    assert((local ? wl_codec_decode_local(&can_batch_desc, wire, 2, &out)
+                  : can_batch_decode(wire, 2, &out)) == WL_CODEC_OK);
+    assert(out.frames_count == 0 && out.tags_count == 0 && out.faults_count == 0);
+  }
+  ++src.frames_count;
+  assert(can_batch_encoded_size(&src) == SIZE_MAX);
+  assert(can_batch_encode(&src, wire, sizeof(wire), &n) == WL_CODEC_ERR_INVALID_VALUE);
+  return 0;
+}"#,
+    );
+}
