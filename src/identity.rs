@@ -7,7 +7,7 @@
 
 use crate::{
     ast::Cardinality,
-    node::Node,
+    node::{MsgPolicy, Node, TxPriority},
     semantic::{FieldDefault, ResolvedType, SemanticModel, Symbol},
 };
 
@@ -106,6 +106,26 @@ pub fn node_identity(model: &Node) -> u64 {
             hash.u16(rpc.response_id);
             hash.string(rpc.handler.as_deref().unwrap_or(""));
         }
+    }
+    if model.tx_msg_slots != 1 {
+        hash.string("tx_msg_slots");
+        hash.u8(model.tx_msg_slots);
+    }
+    if model.msg_policy != MsgPolicy::Block {
+        hash.string("msg_policy");
+        hash.string(model.msg_policy.name());
+    }
+    if model.tx_priority != TxPriority::Fifo {
+        hash.string("tx_priority");
+        hash.string(model.tx_priority.name());
+    }
+    if model.max_payload != 2048 {
+        hash.string("max_payload");
+        hash.u16(model.max_payload);
+    }
+    if model.max_route_id != u16::MAX {
+        hash.string("max_route_id");
+        hash.u16(model.max_route_id);
     }
     hash.finish()
 }

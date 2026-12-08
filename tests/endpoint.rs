@@ -48,7 +48,10 @@ fn compile_and_run(generated: wlc::GeneratedNodeC, program: &str, connector: Opt
         cc.arg(root.join("src/packet_stream.c"));
         cc.arg(root.join("src").join(format!("{connector}_stream.c")));
         if connector == "cobs_crc16" {
-            cc.arg(root.join("src/cobs.c")).arg(root.join("src/crc.c"));
+            cc.arg(root.join("src/cobs.c"));
+        }
+        if connector.ends_with("crc16") {
+            cc.arg(root.join("src/crc.c"));
         }
     }
     let binary = directory.path().join("test");
@@ -213,7 +216,7 @@ fn compile_and_plan_use_overrides_on_selected_nodes() {
         &schema,
         "message Packet @id(1) { bytes<58> data @id(1); }
         node first { framing=length16; rx_slots=2; rx_unit_align=512; recv Packet; }
-        node second { recv Packet; }",
+        node second { recv Packet; send Packet; }",
     )
     .unwrap();
     let flags = [
@@ -223,6 +226,16 @@ fn compile_and_plan_use_overrides_on_selected_nodes() {
         "8",
         "--rx-unit-align",
         "64",
+        "--tx-msg-slots",
+        "4",
+        "--msg-policy",
+        "overwrite",
+        "--tx-priority",
+        "rpc_first",
+        "--max-payload",
+        "60",
+        "--max-route-id",
+        "1",
     ];
     let run = |command: &str, selection: &[&str]| {
         let mut cli = Command::new(env!("CARGO_BIN_EXE_wlc"));
@@ -253,12 +266,22 @@ fn compile_and_plan_use_overrides_on_selected_nodes() {
         r#""rx_slots":8"#,
         r#""rx_unit_align":64"#,
         r#""rx_unit_size":128"#,
+        r#""tx_msg_slots":4"#,
+        r#""msg_policy":"overwrite""#,
+        r#""tx_priority":"rpc_first""#,
+        r#""max_payload":60"#,
+        r#""max_route_id":1"#,
     ] {
         assert_eq!(plan.matches(field).count(), 2, "{plan}");
     }
     for (flag, value) in [
         ("--framing", "serial"),
         ("--rx-slots", "3"),
+        ("--tx-msg-slots", "3"),
+        ("--msg-policy", "drop"),
+        ("--tx-priority", "newest"),
+        ("--max-payload", "2049"),
+        ("--max-route-id", "65536"),
         ("--rx-unit-align", "128"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_wlc"))
@@ -376,7 +399,11 @@ int main(void) {
 
 #[test]
 fn selected_stream_connectors_run_static_rpc_and_abort_half_frames() {
-    for (framing, connector) in [("cobs_crc16", "cobs_crc16"), ("length16", "length16_none")] {
+    for (framing, connector) in [
+        ("cobs_crc16", "cobs_crc16"),
+        ("length16", "length16_none"),
+        ("length16_crc16", "length16_crc16"),
+    ] {
         let generated = generate(&format!(
             "{SCHEMA} {}",
             NODE.replace(
@@ -615,4 +642,115 @@ fn cli_and_build_tools_share_c_module_name_normalization() {
             .unwrap()
             .contains("#include \"switch_.h\"")
     );
+}
+
+#[test]
+fn route_table_merges_session_ops_and_is_sorted_by_id() {
+    for (role, rows) in [
+        (
+            "client",
+            "  {2U, 18U, 0U},\n  {3U, 28U, 0U},\n  {4U, 17U, 0U},\n  {5U, 16U, 0U},",
+        ),
+        (
+            "server",
+            "  {1U, 16U, 0U},\n  {2U, 18U, 0U},\n  {3U, 12U, 0U},\n  {4U, 17U, 0U},",
+        ),
+    ] {
+        let schema = format!(
+            "{SCHEMA} node demo {{ lease_ms=20; session_role={role}; recv Tick; serve Execute(Request)->Response; call Execute; }}"
+        );
+        let generated = generate(&schema);
+        let c = &generated.files["demo.c"];
+        assert!(c.contains(&format!(
+            "static const wl_rx_route_t demo_rx_routes[] = {{\n{rows}\n}};"
+        )));
+        assert!(c.contains(".rx_routes = demo_rx_routes, .rx_route_count = 4U"));
+    }
+    assert!(
+        !generate(&format!("{SCHEMA} node demo {{ send Tick; }}")).files["demo.c"]
+            .contains("demo_rx_routes")
+    );
+}
+
+#[test]
+fn transport_options_change_only_configured_identity_and_metadata() {
+    let run = |settings: &str| {
+        let ast = parse_schema(&format!("{SCHEMA} node demo {{ send Tick; {settings} }}")).unwrap();
+        let schema = analyze_schema(&ast).unwrap();
+        let nodes = wlc::analyze_nodes(&ast, &schema).unwrap();
+        (
+            wlc::node_identity(&nodes[0]),
+            generate_node_c(&schema, &nodes, "demo").unwrap(),
+        )
+    };
+    let (default_id, default) = run("");
+    for (key, value) in [
+        ("tx_msg_slots", "2"),
+        ("msg_policy", "overwrite"),
+        ("tx_priority", "rpc_first"),
+        ("max_payload", "64"),
+        ("max_route_id", "4"),
+    ] {
+        let (id, configured) = run(&format!("{key}={value};"));
+        assert_ne!(id, default_id);
+        let key = format!("\"{key}\":");
+        assert!(configured.files["demo_manifest.json"].contains(&key));
+        assert!(!default.files["demo_manifest.json"].contains(&key));
+    }
+}
+
+#[test]
+fn cli_payload_and_route_limits_apply_after_selection() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("transport.wl");
+    // schema_v1 bytes<54> uses 56 encoded bytes, plus 8 bytes of RPC metadata.
+    fs::write(
+        &path,
+        "message Small @id(1) { fixed32 v @id(1); }
+        message Fit @id(2) { bytes<54> b @id(1); }
+        message Big @id(3) { bytes<55> b @id(1); }
+        node msg { send Small; recv Small; lease_ms=1; session_role=client; }
+        node caller { call F(Fit)->Small; }
+        node server { serve F; lease_ms=1; }
+        node big_request { call G(Big)->Fit; }
+        node big_response { serve H(Fit)->Big; }",
+    )
+    .unwrap();
+    for command in ["plan", "compile"] {
+        for (name, flag, limit, error) in [
+            ("msg", "--max-payload", "8", ""),
+            (
+                "caller",
+                "--max-payload",
+                "8",
+                "12 bytes of post-header payload",
+            ),
+            (
+                "server",
+                "--max-payload",
+                "8",
+                "12 bytes of post-header payload",
+            ),
+            ("caller", "--max-payload", "64", ""),
+            ("server", "--max-payload", "64", ""),
+            ("big_request", "--max-payload", "64", "65 bytes"),
+            ("big_response", "--max-payload", "64", "65 bytes"),
+            ("msg", "--max-route-id", "4", "route ID 5"),
+            ("server", "--max-route-id", "4", "route ID 5"),
+            ("server", "--max-route-id", "5", ""),
+            ("caller", "--max-route-id", "1", "route ID 2"),
+        ] {
+            let mut cli = Command::new(env!("CARGO_BIN_EXE_wlc"));
+            cli.arg(command)
+                .arg(&path)
+                .args(["--node", name, flag, limit]);
+            if command == "compile" {
+                cli.arg("--out-dir").arg(dir.path());
+            }
+            let output = cli.output().unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.success(), error.is_empty(), "{stderr}");
+            assert!(stderr.contains(error), "{stderr}");
+        }
+    }
 }

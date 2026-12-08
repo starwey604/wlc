@@ -5,7 +5,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use wlc::node::{Framing, Node, NodeError, parse_rx_slots, parse_rx_unit_align, select_nodes};
+use wlc::node::{
+    Framing, MsgPolicy, Node, NodeError, TxPriority, parse_max_payload, parse_max_route_id,
+    parse_rx_slots, parse_rx_unit_align, parse_tx_msg_slots, select_nodes,
+};
 #[derive(Parser)]
 #[command(
     version,
@@ -22,20 +25,35 @@ struct Selection {
     #[arg(long)]
     all_nodes: bool,
     /// Override framing on each selected node.
-    #[arg(long, value_parser = Framing::parse, value_name = "native|cobs_crc16|length16")]
+    #[arg(long, value_parser = Framing::parse, value_name = "native|cobs_crc16|length16|length16_crc16")]
     framing: Option<Framing>,
     /// Override the number of RX slots.
     #[arg(long, value_parser = parse_rx_slots, value_name = "2|4|8")]
     rx_slots: Option<u8>,
     /// Round each RX slot's byte size up to a multiple of this value.
-    #[arg(long, value_parser = parse_rx_unit_align, value_name = "1|64|512")]
+    #[arg(long, value_parser = parse_rx_unit_align, value_name = "1|32|64|512")]
     rx_unit_align: Option<u16>,
+    #[arg(long, value_parser = parse_tx_msg_slots)]
+    tx_msg_slots: Option<u8>,
+    #[arg(long, value_parser = MsgPolicy::parse)]
+    msg_policy: Option<MsgPolicy>,
+    #[arg(long, value_parser = TxPriority::parse)]
+    tx_priority: Option<TxPriority>,
+    #[arg(long, value_parser = parse_max_payload)]
+    max_payload: Option<u16>,
+    #[arg(long, value_parser = parse_max_route_id)]
+    max_route_id: Option<u16>,
 }
 impl Selection {
     fn select(self, all: &[Node]) -> Result<Vec<Node>, NodeError> {
         let mut nodes = select_nodes(all, self.node.as_deref(), self.all_nodes)?;
         for node in &mut nodes {
             node.apply_overrides(self.framing, self.rx_slots, self.rx_unit_align);
+            node.tx_msg_slots = self.tx_msg_slots.unwrap_or(node.tx_msg_slots);
+            node.msg_policy = self.msg_policy.unwrap_or(node.msg_policy);
+            node.tx_priority = self.tx_priority.unwrap_or(node.tx_priority);
+            node.max_payload = self.max_payload.unwrap_or(node.max_payload);
+            node.max_route_id = self.max_route_id.unwrap_or(node.max_route_id);
         }
         Ok(nodes)
     }

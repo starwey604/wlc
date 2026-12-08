@@ -83,13 +83,21 @@ node sensor {
 
 | 节点配置项 | 默认值 | 可选值与适用场景 |
 | :--- | :--- | :--- |
-| **`framing`** | `native` | 默认面向带包边界链路（如 UDP）；UART 串口选 `cobs_crc16`；受控可靠字节流选 `length16` |
+| **`framing`** | `native` | 默认面向带包边界链路（如 UDP）；UART 串口选 `cobs_crc16`；受控可靠字节流选 `length16`；需要校验长度和帧体的 SPI/DMA 块选 `length16_crc16` |
 | **`codec`** | `schema_v1` | 默认 TLV 编码（支持增删 optional 字段平滑演进）；普通消息可选零 Tag 开销的 `positional_v1`（RPC 固定使用 `schema_v1`） |
 | **`handlers`** | `static` | 默认直接链接同名静态 C 函数（首参为 `<node>_node_t *`）；需运行时动态传回调表时选 `dynamic`（首参为 `void *user`） |
+| `tx_msg_slots` | `1` | `1`、`2` 或 `4`；所有普通发送路由共用，只有声明 `send` 的节点才分配消息缓冲 |
+| `msg_policy` | `block` | 满槽时返回背压；`overwrite` 改为替换最早排队的普通消息，不覆盖驱动仍持有的帧 |
+| `tx_priority` | `fifo` | `rpc_first` 优先提交排队的 RPC 请求和回复，同类仍按入队顺序；会话控制始终优先 |
+| `max_payload` | `2048` | 双向检查 4 字节规范帧头之后的字节数（1..2048）。RPC 请求和成功回复含 8 字节子头，错误回复需要 12 字节，会话控制需要 8 字节 |
+| `max_route_id` | `65535` | 所有消息、RPC 请求与回复 ID 的上限（1..65535）；启用租约会话时至少为 5 |
+| `rx_unit_align` | `1` | RX 槽步长向上取整到 1、32、64 或 512 字节的倍数；缓冲首地址对齐由 `WL_NODE_BUFFER_ALIGN` 决定 |
 | **`timeout_ms`** | `500` | 简化调用 `<node>_call_<rpc>()` 的默认超时毫秒数（范围 `1 .. INT32_MAX`） |
 | **`lease_ms`** | 不启用会话 | 指定 `1 .. INT32_MAX` 毫秒；客户端请求此租期，服务端以此为上限。双方协商后才能发消息或调用 RPC。 |
 | **`session_role`** | 从 RPC 方向推断 | 只有 `call` 时为 `client`，只有 `serve` 时为 `server`；两者都有或都没有时必须显式指定。 |
 | **`on_session_open`、`on_session_close`** | 静态服务端默认 `<node>_on_session_close`；其他钩子可省略 | 静态节点可指定 C 函数名；动态节点在 `<node>_handlers_t` 中传回调，不在 schema 中指定函数名。 |
+
+`wlc compile` 和 `wlc plan` 的 `--tx-msg-slots`、`--msg-policy`、`--tx-priority`、`--max-payload`、`--max-route-id` 会覆盖所选节点的同名配置。例如，用 `wlc plan bus.wl --all-nodes --max-payload 8` 检查所有角色能否装入 8 字节负载。CMake 两个生成入口使用对应的大写参数，如 `MAX_PAYLOAD 8`。
 
 会话设置只在声明 `lease_ms` 时可用。例如 `node host { lease_ms = 500; call Read; }` 会生成带租约的客户端。Python SDK 的 `Udp(..., connect_timeout=0.5)` 将握手等待限制为半秒，默认 `None` 由租期决定。
 
@@ -108,7 +116,7 @@ node sensor {
   - `n_bind_sync(&node, tx_write)` 绑定整帧同步发送函数。仅无会话的纯接收节点省略回调。同步持久链路使用 `n_bind_sync_instance(&node, id, tx_write)`。
   - `handlers = dynamic` 节点在以上函数的参数末尾追加回调表和用户指针。
 - **发消息与调 RPC**：
-  - `n_send_<msg>(&node, &value)`：返回 `WL_OK` 时已完成输入编码快照；若唯一的普通消息槽正忙，返回 `WL_ERR_WOULD_BLOCK`。
+  - `n_send_<msg>(&node, &value)`：返回 `WL_OK` 时已完成输入编码快照；在默认策略下，所有普通消息槽均忙时返回 `WL_ERR_WOULD_BLOCK`。
   - `n_call_<rpc>(&node, &request, done)`：简化调用，回调首参为 `n_node_t *`；从**下一次 `wl_node_step(&node.node, now)`** 开始计算默认超时。
   - `n_call_<rpc>_ex(&node, &request, now, timeout, done, user, &out)`：显式时间调用，回调首参为 `void *user`；从传入的 `now` 立即计时（`timeout = 0` 使用默认超时），可通过 `out` 句柄调用 `wl_node_cancel(&node.node, handle)`。
 - **步进与安全关闭**：

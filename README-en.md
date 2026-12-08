@@ -23,6 +23,23 @@ Here the client and server negotiate 300 ms. Omit `lease_ms` for stateless opera
 
 With static handlers, implement `device_on_session_close` for the server. Override it with `on_session_close = symbol;`, or request an open callback with `on_session_open = symbol;`. Static clients need no callbacks by default. Dynamic nodes take both callbacks in their handler table instead. In the generated Python SDK, `Udp(..., connect_timeout=0.5)` waits up to half a second for the lease; `None` selects the lease-based default.
 
+## Fit a node to its transport
+
+Run `wlc plan bus.wl --all-nodes --max-payload 64 --max-route-id 2047` to check both directions before generating C. The payload limit counts bytes **after** the four-byte canonical header: ordinary message bodies, eight bytes of metadata plus each RPC body, 12 bytes for an RPC error, or eight bytes for session control. If the link carries the canonical header in-band, budget for those four bytes separately.
+
+| Node setting | Default | Effect |
+| --- | --- | --- |
+| `max_payload` | `2048` | Accept 1–2048 post-header bytes; reject a route whose worst case exceeds the limit. |
+| `max_route_id` | `65535` | Bound message and RPC request/response IDs to 1–65535. Leased sessions require at least 5: the server sends REJECT and the client receives it. |
+| `tx_msg_slots` | `1` | Reserve 1, 2, or 4 ordinary-message slots shared across send routes. Nodes without send routes allocate none. |
+| `msg_policy` | `block` | Return backpressure when full. Select `overwrite` to replace the oldest queued ordinary message; a frame leased to the driver is never replaced. |
+| `tx_priority` | `fifo` | Select `rpc_first` to submit queued requests and replies before ordinary messages, preserving order within each class. Session control goes first in either mode. |
+| `rx_unit_align` | `1` | Round the RX slot stride up to a multiple of 1, 32, 64, or 512 bytes. Set `WL_NODE_BUFFER_ALIGN` for base-address alignment. |
+
+Use these settings inside a `node` or override them on `compile` and `plan` with hyphenated flags (for example, `--tx-msg-slots 2 --msg-policy overwrite`). In CMake, use uppercase keywords such as `TX_MSG_SLOTS` and `MSG_POLICY`.
+
+For a length-prefixed stream or a padded SPI block, `framing = length16_crc16;` adds four bytes: a two-byte little-endian canonical length and a two-byte big-endian CRC-16/CCITT-FALSE over the prefix and frame. Only the block decoder ignores padding and treats zero length as idle.
+
 ## Quick Build & Test
 
 ```sh

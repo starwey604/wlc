@@ -3,9 +3,8 @@
 use crate::{
     ManifestArtifact, SemanticModel,
     ast::Cardinality,
-    codec_plan::{CodecPlan, CodecProfile},
     codegen::{c_identifier, c_type, local, type_name, upper_snake},
-    node::{Framing, Handlers, Node, NodeError},
+    node::{Capacity, Framing, Handlers, MsgPolicy, Node, NodeError, SessionRole, TxPriority},
     semantic::{MessageSymbol, ResolvedType, Symbol},
 };
 use std::{
@@ -16,67 +15,8 @@ use std::{
 pub struct GeneratedNodeC {
     pub files: BTreeMap<String, String>,
 }
-#[derive(Clone, Copy, Debug, Default)]
-struct Capacity {
-    request: u64,
-    reply: u64,
-    message: u64,
-    rx: u64,
-    tx: u64,
-    rx_wire: u64,
-    tx_wire: u64,
-    rx_unit_size: u16,
-}
-fn body(model: &SemanticModel, id: u16, codec: CodecProfile) -> Result<u64, NodeError> {
-    CodecPlan::selected(model, codec, [id])
-        .map_err(|e| NodeError(e.to_string()))?
-        .messages[&id]
-        .max_encoded_size
-        .filter(|n| *n <= 2048)
-        .ok_or_else(|| NodeError("node messages need finite bounds <=2048".into()))
-}
 fn has_tx(n: &Node) -> bool {
     !n.calls.is_empty() || !n.serves.is_empty() || !n.send_routes.is_empty() || n.lease_ms > 0
-}
-fn capacities(model: &SemanticModel, n: &Node) -> Result<Capacity, NodeError> {
-    let mut c = Capacity::default();
-    for r in &n.calls {
-        c.request = c
-            .request
-            .max(body(model, r.request_id, CodecProfile::SchemaV1)? + 12);
-        c.rx =
-            c.rx.max((body(model, r.response_id, CodecProfile::SchemaV1)? + 12).max(16));
-    }
-    for r in &n.serves {
-        c.reply = c
-            .reply
-            .max((body(model, r.response_id, CodecProfile::SchemaV1)? + 12).max(16));
-        c.rx =
-            c.rx.max(body(model, r.request_id, CodecProfile::SchemaV1)? + 12);
-    }
-    for r in &n.send_routes {
-        c.message = c.message.max(body(model, r.message_id, r.codec)? + 4);
-    }
-    for r in &n.recv_routes {
-        c.rx = c.rx.max(body(model, r.message_id, r.codec)? + 4);
-    }
-    let minimum_frame = if n.lease_ms > 0 { 12 } else { 4 };
-    c.tx = c.request.max(c.reply).max(c.message).max(minimum_frame);
-    c.rx = c.rx.max(minimum_frame);
-    if c.tx > 2052 || c.rx > 2052 {
-        return Err(NodeError("node exceeds native frame limit 2052".into()));
-    }
-    c.rx_wire = n.framing.bound(c.rx);
-    c.tx_wire = n.framing.bound(c.tx);
-    let minimum = c.rx_wire + 1;
-    let rx_unit_size = if n.rx_unit_align > 1 {
-        minimum.next_multiple_of(u64::from(n.rx_unit_align))
-    } else {
-        minimum
-    };
-    c.rx_unit_size = u16::try_from(rx_unit_size)
-        .map_err(|_| NodeError(format!("RX unit size {rx_unit_size} exceeds 65535 bytes")))?;
-    Ok(c)
 }
 fn message(schema: &SemanticModel, id: u16) -> &MessageSymbol {
     schema
@@ -209,6 +149,9 @@ pub(crate) fn check_names(schema: &SemanticModel, nodes: &[Node]) -> Result<(), 
         ] {
             register(&mut names, format!("{p}_{suffix}"))?;
         }
+        if !rx_routes(n).is_empty() {
+            register(&mut names, format!("{p}_rx_routes"))?;
+        }
         if n.handlers == Handlers::Dynamic {
             register(&mut names, format!("{p}_handlers_t"))?;
         }
@@ -304,7 +247,7 @@ pub fn generate_node_c_with_pruning(
     let mut metadata = Vec::new();
     let caps = nodes
         .iter()
-        .map(|n| capacities(schema, n))
+        .map(|n| n.capacities(schema))
         .collect::<Result<Vec<_>, _>>()?;
     local::emit_routes(&mut c.source, schema, nodes);
     for (n, cap) in nodes.iter().zip(caps) {
@@ -338,7 +281,47 @@ pub fn generate_node_c_with_pruning(
     files.insert(format!("{module}_manifest.json"), manifest);
     Ok(GeneratedNodeC { files })
 }
+fn rx_routes(n: &Node) -> BTreeMap<u16, u8> {
+    let mut routes = BTreeMap::new();
+    let mut add = |id, mask| *routes.entry(id).or_default() |= mask;
+    for r in &n.recv_routes {
+        add(r.message_id, 1);
+    }
+    for r in &n.serves {
+        add(r.request_id, 1 << 1);
+    }
+    for r in &n.calls {
+        add(r.response_id, (1 << 2) | (1 << 3));
+    }
+    if n.lease_ms > 0 {
+        let ops: &[u16] = match n.session_role.expect("validated session role") {
+            SessionRole::Server => &[1, 2, 4],
+            SessionRole::Client => &[2, 3, 4, 5],
+        };
+        for &op in ops {
+            add(op, 1 << 4);
+        }
+    }
+    routes
+}
+
 fn node_metadata(n: &Node, c: Capacity) -> String {
+    let mut options = String::new();
+    if n.tx_msg_slots != 1 {
+        write!(options, ",\"tx_msg_slots\":{}", n.tx_msg_slots).unwrap();
+    }
+    if n.msg_policy != MsgPolicy::Block {
+        write!(options, ",\"msg_policy\":\"{}\"", n.msg_policy.name()).unwrap();
+    }
+    if n.tx_priority != TxPriority::Fifo {
+        write!(options, ",\"tx_priority\":\"{}\"", n.tx_priority.name()).unwrap();
+    }
+    if n.max_payload != 2048 {
+        write!(options, ",\"max_payload\":{}", n.max_payload).unwrap();
+    }
+    if n.max_route_id != u16::MAX {
+        write!(options, ",\"max_route_id\":{}", n.max_route_id).unwrap();
+    }
     let align = if n.rx_unit_align > 1 {
         format!(",\"rx_unit_align\":{}", n.rx_unit_align)
     } else {
@@ -355,7 +338,7 @@ fn node_metadata(n: &Node, c: Capacity) -> String {
         String::new()
     };
     format!(
-        "{{\"name\":\"{}\",\"framing\":\"{}\",\"handlers\":\"{}\",\"timeout_ms\":{},\"rx_slots\":{},\"rx_unit_size\":{}{align},\"request_frame_capacity\":{},\"reply_frame_capacity\":{},\"message_frame_capacity\":{},\"rx_frame_capacity\":{},\"tx_frame_capacity\":{},\"rx_wire_capacity\":{},\"tx_wire_capacity\":{}{session}}}",
+        "{{\"name\":\"{}\",\"framing\":\"{}\",\"handlers\":\"{}\",\"timeout_ms\":{},\"rx_slots\":{},\"rx_unit_size\":{}{align},\"request_frame_capacity\":{},\"reply_frame_capacity\":{},\"message_frame_capacity\":{},\"rx_frame_capacity\":{},\"tx_frame_capacity\":{},\"rx_wire_capacity\":{},\"tx_wire_capacity\":{}{session}{options}}}",
         n.name,
         n.framing.name(),
         n.handlers.name(),
@@ -379,10 +362,11 @@ fn emit_node(schema: &SemanticModel, n: &Node, c: Capacity, h: &mut String, s: &
     let dynamic = n.handlers == Handlers::Dynamic;
     let stream = n.framing != Framing::Native;
     let tx = has_tx(n);
-    let connector = if n.framing == Framing::CobsCrc16 {
-        "cobs_crc16"
+    let multi_message = n.tx_msg_slots > 1 && !n.send_routes.is_empty();
+    let message_stride = if multi_message {
+        (c.message + 3) & !3
     } else {
-        "length16_none"
+        c.message
     };
     writeln!(h,"\ntypedef struct {p}_node {p}_node_t;\n#define {upper}_REQUEST_FRAME_MAX {}U\n#define {upper}_REPLY_FRAME_MAX {}U\n#define {upper}_MESSAGE_FRAME_MAX {}U\n#define {upper}_RX_FRAME_MAX {}U\n#define {upper}_TX_FRAME_MAX {}U\n#define {upper}_RX_WIRE_MAX {}U\n#define {upper}_TX_WIRE_MAX {}U\n#define {upper}_RX_UNIT_SIZE {}U",c.request,c.reply,c.message,c.rx,c.tx,c.rx_wire,c.tx_wire,c.rx_unit_size).unwrap();
     if tx {
@@ -444,7 +428,14 @@ fn emit_node(schema: &SemanticModel, n: &Node, c: Capacity, h: &mut String, s: &
         )
         .unwrap();
     }
-    if !n.send_routes.is_empty() {
+    if multi_message {
+        writeln!(
+            h,
+            "  alignas(WL_NODE_BUFFER_ALIGN) uint8_t message[{}U][{message_stride}];",
+            n.tx_msg_slots
+        )
+        .unwrap();
+    } else if !n.send_routes.is_empty() {
         writeln!(
             h,
             "  alignas(WL_NODE_BUFFER_ALIGN) uint8_t message[{}];",
@@ -571,10 +562,11 @@ wl_err_t {p}_bind_sync_instance({p}_node_t *self, uint32_t instance{tx_arg}{extr
         .unwrap();
     }
     if stream {
-        let framing = if n.framing == Framing::CobsCrc16 {
-            "WL_NODE_COBS_CRC16"
-        } else {
-            "WL_NODE_LENGTH16"
+        let (connector, framing) = match n.framing {
+            Framing::CobsCrc16 => ("cobs_crc16", "WL_NODE_COBS_CRC16"),
+            Framing::Length16 => ("length16_none", "WL_NODE_LENGTH16"),
+            Framing::Length16Crc16 => ("length16_crc16", "WL_NODE_LENGTH16_CRC16"),
+            Framing::Native => unreachable!(),
         };
         writeln!(
             s,
@@ -588,6 +580,14 @@ wl_err_t {p}_bind_sync_instance({p}_node_t *self, uint32_t instance{tx_arg}{extr
 }};"
         )
         .unwrap();
+    }
+    let routes = rx_routes(n);
+    if !routes.is_empty() {
+        writeln!(s, "static const wl_rx_route_t {p}_rx_routes[] = {{").unwrap();
+        for (id, mask) in &routes {
+            writeln!(s, "  {{{id}U, {mask}U, 0U}},").unwrap();
+        }
+        s.push_str("};\n");
     }
     writeln!(s, "static wl_err_t {p}_bind_impl({p}_node_t *self, uint32_t instance, wl_transport_t *transport{tx_arg}{extra}) {{
   if (self == NULL) return WL_ERR_INVALID_ARG;").unwrap();
@@ -634,6 +634,20 @@ wl_err_t {p}_bind_sync_instance({p}_node_t *self, uint32_t instance{tx_arg}{extr
         writeln!(s, "    .session = &self->session,\n    .session_config = {{ .role = WL_SESSION_{}, .lease_ms = {}U,\n      .on_open = {}, .on_close = {}, .session_user = {} }},",
             role.name().to_ascii_uppercase(), n.lease_ms, hook("open", &n.on_session_open), hook("close", &n.on_session_close), if dynamic { "user" } else { "self" }).unwrap();
     }
+    if !routes.is_empty() {
+        writeln!(
+            s,
+            "    .rx_routes = {p}_rx_routes, .rx_route_count = {}U,",
+            routes.len()
+        )
+        .unwrap();
+    }
+    if n.tx_priority == TxPriority::RpcFirst {
+        s.push_str("    .tx_priority = WL_TX_PRIORITY_RPC_FIRST,\n");
+    }
+    if n.msg_policy == MsgPolicy::Overwrite {
+        s.push_str("    .msg_policy = WL_MSG_POLICY_OVERWRITE,\n");
+    }
     if n.rx_unit_align > 1 {
         writeln!(s, "    .rx_unit_size = {upper}_RX_UNIT_SIZE,").unwrap();
     }
@@ -649,7 +663,7 @@ wl_err_t {p}_bind_sync_instance({p}_node_t *self, uint32_t instance{tx_arg}{extr
     for (field, stride, cap, array) in [
         ("requests", "request_stride", request_stride, true),
         ("replies", "reply_stride", reply_stride, true),
-        ("message", "message_capacity", c.message, false),
+        ("message", "message_capacity", message_stride, multi_message),
     ] {
         writeln!(
             s,
@@ -663,6 +677,9 @@ wl_err_t {p}_bind_sync_instance({p}_node_t *self, uint32_t instance{tx_arg}{extr
             }
         )
         .unwrap();
+    }
+    if multi_message {
+        writeln!(s, "          .message_slots = {}U,", n.tx_msg_slots).unwrap();
     }
     let sync_write = if tx {
         format!("{p}_sync_write")

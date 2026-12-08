@@ -12,7 +12,7 @@ fn nodes(tail: &str) -> Result<Vec<wlc::Node>, String> {
 fn defaults_and_explicit_configuration_have_the_same_model() {
     let a = nodes("rpc Add(Req)->Resp; node sensor { send Tick; recv Tick; call Add; serve Add; }")
         .unwrap();
-    let b=nodes("node sensor { serve Add(Req)->Resp; call Add; recv Tick @codec(schema_v1); send Tick; rx_slots=2; rx_unit_align=1; timeout_ms=500; framing=native; codec=schema_v1; handlers=static; }").unwrap();
+    let b=nodes("node sensor { serve Add(Req)->Resp; call Add; recv Tick @codec(schema_v1); send Tick; rx_slots=2; rx_unit_align=1; tx_msg_slots=1; msg_policy=block; tx_priority=fifo; max_payload=2048; max_route_id=65535; timeout_ms=500; framing=native; codec=schema_v1; handlers=static; }").unwrap();
     assert_eq!(a, b);
     assert_eq!((a[0].lease_ms, a[0].session_role), (0, None));
     assert_eq!(a[0].framing, Framing::Native);
@@ -23,7 +23,7 @@ fn defaults_and_explicit_configuration_have_the_same_model() {
         let configured = nodes(&format!("node n {{ rx_slots={slots}; }}")).unwrap();
         assert_eq!(configured[0].rx_slots, slots);
     }
-    for align in [64, 512] {
+    for align in [32, 64, 512] {
         let configured = nodes(&format!("node n {{ rx_unit_align={align}; }}")).unwrap();
         assert_eq!(configured[0].rx_unit_align, align);
         changed.rx_unit_align = align;
@@ -41,10 +41,17 @@ fn invalid_nodes_fail_before_generation() {
     assert!(
         nodes("node n { rx_unit_align=128; }")
             .unwrap_err()
-            .contains("rx_unit_align must be 1, 64, or 512")
+            .contains("rx_unit_align must be 1, 32, 64, or 512")
     );
     for tail in [
         "node n { framing=magic; }",
+        "node n { tx_msg_slots=3; }",
+        "node n { msg_policy=drop; }",
+        "node n { tx_priority=newest; }",
+        "node n { max_payload=0; }",
+        "node n { max_payload=2049; }",
+        "node n { max_route_id=0; }",
+        "node n { max_route_id=65536; }",
         "node n { codec=magic; }",
         "node n { io=magic; }",
         "node n { handlers=magic; }",
@@ -328,4 +335,28 @@ fn pure_codec_plan_keeps_field_resource_facts() {
     assert!(plan.contains("\"max_length\":9"));
     assert!(plan.contains("\"packed_count\":2"));
     assert!(plan.contains("\"wire_type\":2"));
+}
+
+#[test]
+fn schema_limits_cover_both_directions_and_control_ids() {
+    for route in [
+        "send Tick",
+        "recv Tick",
+        "call F(Req)->Resp",
+        "serve F(Req)->Resp",
+    ] {
+        for limit in ["max_payload=1", "max_route_id=1"] {
+            assert!(nodes(&format!("node n {{ {route}; {limit}; }}")).is_err());
+        }
+    }
+    for role in ["client", "server"] {
+        let schema = |limit, id| {
+            format!(
+                "node n {{ lease_ms=1; session_role={role}; max_payload={limit}; max_route_id={id}; }}"
+            )
+        };
+        assert!(nodes(&schema(8, 5)).is_ok());
+        assert!(nodes(&schema(7, 5)).is_err());
+        assert!(nodes(&schema(8, 4)).is_err());
+    }
 }

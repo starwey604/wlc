@@ -16,14 +16,18 @@ pub enum Framing {
     Native,
     CobsCrc16,
     Length16,
+    Length16Crc16,
 }
 impl Framing {
     pub fn parse(value: &str) -> Result<Self, NodeError> {
         match value {
             "native" => Ok(Self::Native),
             "cobs_crc16" => Ok(Self::CobsCrc16),
+            "length16_crc16" => Ok(Self::Length16Crc16),
             "length16" => Ok(Self::Length16),
-            _ => Err(error("framing must be native, cobs_crc16, or length16")),
+            _ => Err(error(
+                "framing must be native, cobs_crc16, length16, or length16_crc16",
+            )),
         }
     }
     pub fn name(self) -> &'static str {
@@ -31,6 +35,7 @@ impl Framing {
             Self::Native => "native",
             Self::CobsCrc16 => "cobs_crc16",
             Self::Length16 => "length16",
+            Self::Length16Crc16 => "length16_crc16",
         }
     }
     pub fn bound(self, canonical: u64) -> u64 {
@@ -38,6 +43,49 @@ impl Framing {
             Self::Native => canonical,
             Self::CobsCrc16 => canonical + 4 + (canonical + 2) / 254,
             Self::Length16 => canonical + 2,
+            Self::Length16Crc16 => canonical + 4,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MsgPolicy {
+    #[default]
+    Block,
+    Overwrite,
+}
+impl MsgPolicy {
+    pub fn parse(value: &str) -> Result<Self, NodeError> {
+        match value {
+            "block" => Ok(Self::Block),
+            "overwrite" => Ok(Self::Overwrite),
+            _ => Err(error("msg_policy must be block or overwrite")),
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Overwrite => "overwrite",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TxPriority {
+    #[default]
+    Fifo,
+    RpcFirst,
+}
+impl TxPriority {
+    pub fn parse(value: &str) -> Result<Self, NodeError> {
+        match value {
+            "fifo" => Ok(Self::Fifo),
+            "rpc_first" => Ok(Self::RpcFirst),
+            _ => Err(error("tx_priority must be fifo or rpc_first")),
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Fifo => "fifo",
+            Self::RpcFirst => "rpc_first",
         }
     }
 }
@@ -104,12 +152,106 @@ pub struct Node {
     pub on_session_close: Option<String>,
     pub rx_slots: u8,
     pub rx_unit_align: u16,
+    pub tx_msg_slots: u8,
+    pub msg_policy: MsgPolicy,
+    pub tx_priority: TxPriority,
+    pub max_payload: u16,
+    pub max_route_id: u16,
     pub send_routes: Vec<MessageRoute>,
     pub recv_routes: Vec<MessageRoute>,
     pub calls: Vec<RpcRoute>,
     pub serves: Vec<RpcRoute>,
 }
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Capacity {
+    pub request: u64,
+    pub reply: u64,
+    pub message: u64,
+    pub rx: u64,
+    pub tx: u64,
+    pub rx_wire: u64,
+    pub tx_wire: u64,
+    pub rx_unit_size: u16,
+}
 impl Node {
+    pub(crate) fn capacities(&self, model: &SemanticModel) -> Result<Capacity, NodeError> {
+        if !matches!(self.tx_msg_slots, 1 | 2 | 4)
+            || !(1..=2048).contains(&self.max_payload)
+            || self.max_route_id == 0
+        {
+            return Err(error("invalid tx_msg_slots, max_payload or max_route_id"));
+        }
+        if (!self.calls.is_empty() || !self.serves.is_empty()) && self.max_payload < 12 {
+            return Err(error(
+                "RPC requires at least 12 bytes of post-header payload (max_payload)",
+            ));
+        }
+        let check_id = |id| {
+            if id > self.max_route_id {
+                Err(error(format!(
+                    "node {}: route ID {id} exceeds max_route_id {}",
+                    self.name, self.max_route_id
+                )))
+            } else {
+                Ok(())
+            }
+        };
+        if self.lease_ms > 0 {
+            // The server sends REJECT (5); the client receives it.
+            check_id(5)?;
+        }
+        let mut c = Capacity::default();
+        for r in &self.calls {
+            check_id(r.request_id)?;
+            check_id(r.response_id)?;
+            c.request = c
+                .request
+                .max(body(model, r.request_id, CodecProfile::SchemaV1, false)? + 12);
+            c.rx =
+                c.rx.max((body(model, r.response_id, CodecProfile::SchemaV1, true)? + 12).max(16));
+        }
+        for r in &self.serves {
+            check_id(r.request_id)?;
+            check_id(r.response_id)?;
+            c.reply = c
+                .reply
+                .max((body(model, r.response_id, CodecProfile::SchemaV1, false)? + 12).max(16));
+            c.rx =
+                c.rx.max(body(model, r.request_id, CodecProfile::SchemaV1, true)? + 12);
+        }
+        for r in &self.send_routes {
+            check_id(r.message_id)?;
+            c.message = c
+                .message
+                .max(body(model, r.message_id, r.codec, false)? + 4);
+        }
+        for r in &self.recv_routes {
+            check_id(r.message_id)?;
+            c.rx = c.rx.max(body(model, r.message_id, r.codec, true)? + 4);
+        }
+        let minimum_frame = if self.lease_ms > 0 { 12 } else { 4 };
+        c.tx = c.request.max(c.reply).max(c.message).max(minimum_frame);
+        c.rx = c.rx.max(minimum_frame);
+        let payload = c.tx.max(c.rx) - 4;
+        if payload > u64::from(self.max_payload) {
+            return Err(error(format!(
+                "node {} requires {payload} bytes of post-header payload; max_payload is {}",
+                self.name, self.max_payload
+            )));
+        }
+        c.rx_wire = self.framing.bound(c.rx);
+        c.tx_wire = self.framing.bound(c.tx);
+        let minimum = c.rx_wire + 1;
+        let rx_unit_size = if self.rx_unit_align > 1 {
+            minimum.next_multiple_of(u64::from(self.rx_unit_align))
+        } else {
+            minimum
+        };
+        c.rx_unit_size = u16::try_from(rx_unit_size)
+            .map_err(|_| NodeError(format!("RX unit size {rx_unit_size} exceeds 65535 bytes")))?;
+        Ok(c)
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -122,6 +264,11 @@ impl Node {
             on_session_close: None,
             rx_slots: 2,
             rx_unit_align: 1,
+            tx_msg_slots: 1,
+            msg_policy: MsgPolicy::Block,
+            tx_priority: TxPriority::Fifo,
+            max_payload: 2048,
+            max_route_id: u16::MAX,
             send_routes: Vec::new(),
             recv_routes: Vec::new(),
             calls: Vec::new(),
@@ -160,8 +307,26 @@ pub fn parse_rx_slots(value: &str) -> Result<u8, NodeError> {
 }
 pub fn parse_rx_unit_align(value: &str) -> Result<u16, NodeError> {
     match value.parse() {
-        Ok(align @ (1 | 64 | 512)) => Ok(align),
-        _ => Err(error("rx_unit_align must be 1, 64, or 512")),
+        Ok(align @ (1 | 32 | 64 | 512)) => Ok(align),
+        _ => Err(error("rx_unit_align must be 1, 32, 64, or 512")),
+    }
+}
+pub fn parse_tx_msg_slots(value: &str) -> Result<u8, NodeError> {
+    match value.parse() {
+        Ok(slots @ (1 | 2 | 4)) => Ok(slots),
+        _ => Err(error("tx_msg_slots must be 1, 2, or 4")),
+    }
+}
+pub fn parse_max_payload(value: &str) -> Result<u16, NodeError> {
+    match value.parse() {
+        Ok(n @ 1..=2048) => Ok(n),
+        _ => Err(error("max_payload must be in 1..=2048")),
+    }
+}
+pub fn parse_max_route_id(value: &str) -> Result<u16, NodeError> {
+    match value.parse() {
+        Ok(n @ 1..=u16::MAX) => Ok(n),
+        _ => Err(error("max_route_id must be in 1..=65535")),
     }
 }
 fn validate_handler(h: &str) -> Result<(), NodeError> {
@@ -201,33 +366,29 @@ fn message<'a>(model: &'a SemanticModel, name: &str) -> Result<&'a MessageSymbol
 fn has_repeated(model: &SemanticModel, m: &MessageSymbol) -> bool {
     m.fields.iter().any(|f|matches!(f.cardinality,Cardinality::Repeated)||matches!(&f.ty,ResolvedType::Message{name,..} if has_repeated(model,message(model,name).expect("resolved child"))))
 }
-fn bounded(
+fn body(
     model: &SemanticModel,
-    m: &MessageSymbol,
-    c: CodecProfile,
-    rpc: bool,
+    id: u16,
+    codec: CodecProfile,
     receive: bool,
-) -> Result<(), NodeError> {
-    let plan = CodecPlan::selected(model, c, [m.id]).map_err(|e| error(e.to_string()))?;
-    let maximum = plan.messages[&m.id].max_encoded_size.ok_or_else(|| {
-        error(format!(
-            "message `{}` requires a finite encoded bound",
-            m.name
-        ))
-    })?;
-    if maximum > if rpc { 2040 } else { 2048 } {
+) -> Result<u64, NodeError> {
+    let plan = CodecPlan::selected(model, codec, [id]).map_err(|e| error(e.to_string()))?;
+    let entry = &plan.messages[&id];
+    let name = &entry.message.name;
+    let maximum = entry
+        .max_encoded_size
+        .ok_or_else(|| error(format!("message `{name}` requires a finite encoded bound")))?;
+    if maximum > 2048 {
         return Err(error(format!(
-            "message `{}` exceeds the 2048-byte payload / 2052-byte frame limit",
-            m.name
+            "message `{name}` exceeds the 2048-byte payload / 2052-byte frame limit"
         )));
     }
-    if receive && has_repeated(model, m) {
+    if receive && has_repeated(model, entry.message) {
         return Err(error(format!(
-            "received message `{}` requires caller-owned repeated backing",
-            m.name
+            "received message `{name}` requires caller-owned repeated backing"
         )));
     }
-    Ok(())
+    Ok(maximum)
 }
 pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, NodeError> {
     let mut signatures = BTreeMap::<String, (String, String)>::new();
@@ -288,6 +449,11 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
                 ("handlers", "static") => node.handlers = Handlers::Static,
                 ("handlers", "dynamic") => node.handlers = Handlers::Dynamic,
                 ("codec", value) => default_codec = codec(value)?,
+                ("tx_msg_slots", value) => node.tx_msg_slots = parse_tx_msg_slots(value)?,
+                ("msg_policy", value) => node.msg_policy = MsgPolicy::parse(value)?,
+                ("tx_priority", value) => node.tx_priority = TxPriority::parse(value)?,
+                ("max_payload", value) => node.max_payload = parse_max_payload(value)?,
+                ("max_route_id", value) => node.max_route_id = parse_max_route_id(value)?,
                 ("rx_slots", value) => node.rx_slots = parse_rx_slots(value)?,
                 ("rx_unit_align", value) => node.rx_unit_align = parse_rx_unit_align(value)?,
                 ("timeout_ms", value) => node.timeout_ms = milliseconds("timeout_ms", value)?,
@@ -347,7 +513,6 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
                         .map(|v| codec(&v.value))
                         .transpose()?
                         .unwrap_or(default_codec);
-                    bounded(model, m, c, false, route.kind == RouteKind::Recv)?;
                     ordinary.insert(m.id);
                     let r = MessageRoute {
                         message_name: m.name.clone(),
@@ -371,20 +536,6 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
                         })?;
                     let req = message(model, request)?;
                     let resp = message(model, response)?;
-                    bounded(
-                        model,
-                        req,
-                        CodecProfile::SchemaV1,
-                        true,
-                        route.kind == RouteKind::Serve,
-                    )?;
-                    bounded(
-                        model,
-                        resp,
-                        CodecProfile::SchemaV1,
-                        true,
-                        route.kind == RouteKind::Call,
-                    )?;
                     for id in [req.id, resp.id] {
                         if let Some(other) = rpc_ids.insert(id, route.name.value.clone())
                             && other != route.name.value
@@ -454,6 +605,7 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
         node.recv_routes.sort_by_key(|r| r.message_id);
         node.calls.sort_by(|a, b| a.name.cmp(&b.name));
         node.serves.sort_by(|a, b| a.name.cmp(&b.name));
+        node.capacities(model)?;
         nodes.push(node);
     }
     nodes.sort_by(|a, b| a.name.cmp(&b.name));
@@ -502,8 +654,6 @@ pub fn sdk_node(
             for rpc in &ast.rpcs {
                 let req = message(model, &rpc.request.value)?;
                 let resp = message(model, &rpc.response.value)?;
-                bounded(model, req, CodecProfile::SchemaV1, true, false)?;
-                bounded(model, resp, CodecProfile::SchemaV1, true, true)?;
                 if !used.insert(req.id) || !used.insert(resp.id) {
                     return Err(error(
                         "synthesized SDK client has conflicting RPC message IDs",
@@ -519,6 +669,7 @@ pub fn sdk_node(
                 });
             }
             node.calls.sort_by(|a, b| a.name.cmp(&b.name));
+            node.capacities(model)?;
             Ok(node)
         }
         _ => Err(error("multiple client nodes: specify --node <name>")),

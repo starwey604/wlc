@@ -29,8 +29,8 @@
   ],
   "artifact_digest_algorithm": "fnv1a64-domain-bytes-v1",
   "artifacts": [
-    {"path": "business.c", "size": 31157, "digest": "0x734e24d72e01cddb"},
+    {"path": "business.c", "size": 31353, "digest": "0x528626ceaad94b36"},
     {"path": "business.h", "size": 9229, "digest": "0xf07aac43b57eeb14"},
-    {"path": "business_manifest.json", "size": 1698, "digest": "0xbb88d6f052931b61"}
+    {"path": "business_manifest.json", "size": 1698, "digest": "0x5d5c0113a0fab419"}
   ]
 }

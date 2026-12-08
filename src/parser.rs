@@ -257,15 +257,22 @@ impl Parser {
                 });
             } else {
                 self.expect_symbol(TokenKind::Equal, "`=` after node setting")?;
-                let value = if matches!(key.value.as_str(), "timeout_ms" | "lease_ms" | "rx_slots")
-                {
+                let value = if matches!(
+                    key.value.as_str(),
+                    "timeout_ms"
+                        | "lease_ms"
+                        | "rx_slots"
+                        | "tx_msg_slots"
+                        | "max_payload"
+                        | "max_route_id"
+                ) {
                     let value = self.positive_u32(&key.value)?;
                     Spanned {
                         value: value.value.to_string(),
                         span: value.span,
                     }
                 } else if key.value == "rx_unit_align" {
-                    let value = self.integer("an integer for rx_unit_align (1, 64, or 512)")?;
+                    let value = self.integer("an integer for rx_unit_align (1, 32, 64, or 512)")?;
                     Spanned {
                         value: value.value.to_string(),
                         span: value.span,
