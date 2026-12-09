@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#pragma once
+#include <wirelink/cpp/operation.hpp>
+#include <array>
+
+namespace @NAME@::wlc_detail {
+// A slow reader never stalls delivery: all storage slots exist before bind.
+template<class T> class RecvQueue {
+public:
+  void push(T value) {
+    std::lock_guard lock(mutex_);
+    if (closed_) return;
+    if (size_ == slots_.size()) {
+      head_ = (head_ + 1) % slots_.size();
+      --size_;
+      ++dropped_;
+    }
+    slots_[(head_ + size_) % slots_.size()] = std::move(value);
+    ++size_;
+    changed_.notify_one();
+    if (signal_) signal_->notify();
+  }
+  void note_drop() noexcept {
+    std::lock_guard lock(mutex_);
+    ++dropped_;
+  }
+  wirelink::Result<T> recv(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    if (!changed_.wait_for(lock, timeout, [&] { return size_ || closed_; }))
+      return wirelink::Error::local(WL_ERR_TIMEOUT);
+    if (!size_) return wirelink::Error::local(WL_ERR_NOT_INITIALIZED);
+    return pop_locked();
+  }
+  std::optional<T> try_recv() {
+    std::lock_guard lock(mutex_);
+    if (!size_) return {};
+    return pop_locked();
+  }
+  std::size_t dropped() const noexcept {
+    std::lock_guard lock(mutex_);
+    return dropped_;
+  }
+  bool closed() const noexcept {
+    std::lock_guard lock(mutex_);
+    return closed_;
+  }
+  void close() noexcept {
+    std::lock_guard lock(mutex_);
+    if (closed_) return;
+    closed_ = true;
+    changed_.notify_all();
+    if (signal_) signal_->notify();
+  }
+  void attach(std::shared_ptr<wirelink::CompletionSignal> signal) noexcept {
+    std::lock_guard lock(mutex_);
+    signal_ = std::move(signal);
+    if (signal_ && (closed_ || size_)) signal_->notify();
+  }
+private:
+  T pop_locked() {
+    auto& item = slots_[head_];
+    head_ = (head_ + 1) % slots_.size();
+    --size_;
+    return std::move(item);
+  }
+  mutable std::mutex mutex_;
+  std::condition_variable changed_;
+  std::shared_ptr<wirelink::CompletionSignal> signal_;
+  std::array<T, 64> slots_{};
+  std::size_t head_{}, size_{}, dropped_{};
+  bool closed_{};
+};
+}

@@ -1,21 +1,21 @@
 
 
 class Client:
-    """Owns a UDP connection. Calls and close may run from multiple threads.
+    """Owns a transport connection. Calls and close may run from multiple threads.
 
     Session-enabled nodes wait for a peer lease at connect. Responses own all data.
     """
 
     def __init__(self, native_client: _native.Client) -> None:
         if not isinstance(native_client, _native.Client):
-            raise TypeError("create a Client using Client.connect(Udp(...))")
+            raise TypeError("create a Client using Client.connect(@CLASS@(...))")
         self._client = native_client
 
     @_builtins.classmethod
-    def connect(cls, transport: Udp) -> Client:
-        if not isinstance(transport, Udp):
-            raise TypeError("transport must be Udp")
-        native, error = _native.connect(*transport.peer, *transport.bind, transport._connect_timeout_ms)
+    def connect(cls, transport: @CLASS@) -> Client:
+        if not isinstance(transport, @CLASS@):
+            raise TypeError("transport must be @CLASS@")
+        native, error = _native.connect(@ARGS@, transport._connect_timeout_ms)
         if error is not None:
             _runtime._raise(error)
         assert native is not None

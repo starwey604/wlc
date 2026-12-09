@@ -2,6 +2,7 @@
 """Private support copied into each generated SDK; no shared runtime wheel is needed."""
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -78,24 +79,7 @@ def _integer(value: int, name: str, minimum: int, maximum: int) -> None:
         raise ValueError(f"{name} must be in [{minimum}, {maximum}]")
 
 
-@dataclass(frozen=True, slots=True)
-class Udp:
-    peer: tuple[str, int]
-    bind: tuple[str, int] = ("127.0.0.1", 0)
-    connect_timeout: float | None = None
-    _connect_timeout_ms: int = field(init=False, repr=False, compare=False)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "_connect_timeout_ms",
-                           0 if self.connect_timeout is None else timeout_ms(self.connect_timeout))
-        for name, address, minimum in (("peer", self.peer, 1), ("bind", self.bind, 0)):
-            if not isinstance(address, tuple) or len(address) != 2:
-                raise TypeError(f"{name} must be an (IP address, port) tuple")
-            if not isinstance(address[0], str) or not address[0] or "\0" in address[0]:
-                raise ValueError(f"{name} IP address must be a nonempty string without NUL")
-            _integer(address[1], f"{name} port", minimum, 65535)
-
-
+# @TRANSPORT_CLASS@
 
 class OpenIntEnum(IntEnum):
     @classmethod
@@ -177,6 +161,12 @@ def timeout_ms(timeout: float) -> int:
     return math.ceil(timeout * 1000)
 
 
+def recv_timeout_ms(timeout: float) -> int:
+    if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout == 0:
+        return 0
+    return timeout_ms(timeout)
+
+
 # Exactly one notification thread per AsyncClient, independent of RPC count.
 # The native owner only signals a condition variable; it never acquires the GIL.
 import asyncio
@@ -188,7 +178,9 @@ from typing import TypeVar
 _Response = TypeVar("_Response")
 
 
-def _drain_weak(owner: weakref.ReferenceType[AsyncConnection]) -> None:
+def _drain_weak(owner: weakref.ReferenceType[AsyncConnection], scheduled: threading.Lock) -> None:
+    # Unlock before draining: data published during this pass gets another turn.
+    scheduled.release()
     connection = owner()
     if connection is not None:
         connection._drain()
@@ -209,10 +201,13 @@ def _completion_pump(signal: _native.CompletionSignal,
                      loop: asyncio.AbstractEventLoop,
                      owner: weakref.ReferenceType[AsyncConnection],
                      client: _native.Client) -> None:
+    scheduled = threading.Lock()
     try:
         while signal.wait():  # Native wait releases the GIL; no polling timer.
+            if not scheduled.acquire(blocking=False):
+                continue
             try:
-                loop.call_soon_threadsafe(_drain_weak, owner)
+                loop.call_soon_threadsafe(_drain_weak, owner, scheduled)
             except RuntimeError:  # Event loop already closed by its application.
                 break
     finally:
@@ -235,6 +230,7 @@ class AsyncConnection:
         self._loop = asyncio.get_running_loop()
         self._client = native_client
         self._pending: dict[int, tuple[Any, asyncio.Future[Any], Callable[..., Any]]] = {}
+        self._waiters: dict[str, deque[asyncio.Future[Any]]] = {}
         self._sequence = 0
         self._closing = False
         self._closed: asyncio.Future[None] | None = None
@@ -294,6 +290,46 @@ class AsyncConnection:
                 future.set_result(decode(value))
             except Exception as error:
                 future.set_exception(error)
+
+        self._drain_receivers()
+
+    def _drain_receivers(self) -> None:
+        pass  # Overridden by clients with receive routes.
+
+    def _drain_route(self, name: str, pop: Callable[[], Any], closed: bool) -> None:
+        waiters = self._waiters.get(name)
+        while waiters:
+            future = waiters[0]
+            if not future.done():
+                try:
+                    item = pop()
+                    if item is not None:
+                        future.set_result(item)
+                    elif closed:
+                        future.set_exception(ClosedError(_native.closed_error()))
+                    else:
+                        return
+                except Exception as error:
+                    future.set_exception(error)
+            waiters.popleft()
+
+    async def _receive(self, name: str, timeout: float | None) -> Any:
+        self._check_loop()
+        if timeout is not None:
+            recv_timeout_ms(timeout)
+        waiters = self._waiters.setdefault(name, deque())
+        future = self._loop.create_future()
+        waiters.append(future)
+        try:
+            self._drain_receivers()
+            if timeout is None:
+                return await future
+            return await asyncio.wait_for(future, timeout)
+        except asyncio.TimeoutError:
+            _raise(_native.timeout_error())
+        finally:
+            if future in waiters:
+                waiters.remove(future)
 
     async def close(self) -> None:
         self._check_loop()

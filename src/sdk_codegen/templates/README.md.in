@@ -2,9 +2,9 @@
 
 Generated C++20 / Python 3.10+ SDK for `@NAME@`, version `@VERSION@`.
 The source API is binding revision @BINDING_API@. It supports managed,
-synchronous and asynchronous RPC over UDP. Stateless nodes open local I/O immediately.
+synchronous and asynchronous RPC and ordinary messages over `@TRANSPORT@`. Stateless nodes open local I/O immediately.
 For a node with `lease_ms`, connect waits for a peer lease. Set
-`Udp(..., connect_timeout=0.5)` to limit that wait to half a second;
+`@CLASS@(..., connect_timeout=0.5)` to limit that wait to half a second;
 `None` uses the lease-based default.
 
 ## Python users
@@ -16,16 +16,16 @@ python -m pip install /path/to/@DISTRIBUTION@-VERSION-PYTHON-ABI-PLATFORM.whl
 ```
 
 ```python
-from @PY_PACKAGE@ import Client, Udp
+from @PY_PACKAGE@ import Client, @CLASS@
 
-with Client.connect(Udp(peer=("127.0.0.1", 49101))) as device:
+with Client.connect(@EXAMPLE@) as device:
     # Call a schema service with device.<service>(field=value, timeout=1.0),
     # or device.<service>_request(Request(...), timeout=1.0).
-    print(device.local_port)
+    print(device.is_open)
 ```
 
 `AsyncClient` provides the same typed service methods with `await`. Create it
-inside a running event loop and use `async with AsyncClient.connect(Udp(...))`
+inside a running event loop and use `async with AsyncClient.connect(@CLASS@(...))`
 or `await client.close()`. Connect is synchronous; RPCs and orderly close keep the event loop available. A client belongs
 to its creating loop. Each connection has one completion-notification thread,
 independent of RPC count; its native owner never runs Python.
@@ -33,7 +33,7 @@ independent of RPC count; its native owner never runs Python.
 Task cancellation raises `asyncio.CancelledError` and requests cancellation of that
 native call. Native RPC timeout raises `RpcTimeoutError`; connection shutdown
 settles remaining admitted calls with `ClosedError`. Cancellation
-cannot undo work already performed by the peer. At most eight `AsyncClient` operations
+cannot undo work already performed by the peer. At most eight `AsyncClient` RPCs
 can await result delivery per client, including completed results not yet drained;
 native endpoint capacity may reject earlier with `QueueFullError` (four calls).
 
@@ -45,7 +45,7 @@ Use a different SDK name for each independently distributed schema package.
 
 Build and install Wirelink with the same generated-code contract. Set
 `WIRELINK_BUILD_CPP_BINDINGS=ON` and `BUILD_SHARED_LIBS=OFF` to build static
-native dependencies with position-independent code. If standalone Asio headers
+native dependencies with position-independent code.@BUILD_NOTE@ If standalone Asio headers
 are outside the search paths, set `WIRELINK_ASIO_INCLUDE_DIR` to the directory
 containing `asio.hpp`. The SDK source distribution includes the generated C.
 
@@ -80,7 +80,7 @@ find_package(@CMAKE_PACKAGE@ CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE @CMAKE_PACKAGE@::client)
 ```
 
-Include `<@NAME@/client.hpp>` and use `@NAME@::Client::connect(UdpOptions)`.
+Include `<@NAME@/client.hpp>` and use `@NAME@::Client::connect(wirelink::@CLASS@Options)`.
 Connect and RPC return `wirelink::Result<T>`. The handle is move-only; calls and
 close are safe from multiple threads. Moving/destroying a handle requires
 exclusive access to the handle; keep request objects unchanged during calls.
@@ -95,15 +95,16 @@ return; an admission error creates no future callback. Close completes pending
 calls with ClosedError; explicit cancellation completes with CancelledError.
 Neither cancellation nor timeout rolls back remote execution. There is no
 automatic retry or replay suppression: applications own idempotency and retries.
-Long work can return a job ID and expose a separate status-query RPC. This SDK
-accepts RPC-client-only nodes; ordinary status messages use a separate application
-endpoint. C++ timeouts are milliseconds in `1..INT32_MAX`; Python timeouts are
+C++ RPC timeouts are milliseconds in `1..INT32_MAX`; Python timeouts are
 positive seconds, rounded up to milliseconds, at most `2147483.647` seconds.
 They include owner-command queue time. Owner callbacks must not wait, join or
 destroy their own Session; external close performs the join.
 The installed C++ package requires the matching native Wirelink development package.
 
-## Values and compatibility
+C++ callers may pass `wirelink::TransportOptions` to bind another transport with
+the generated node's framing and RX layout.
+
+@STREAM_GUIDE@## Values and compatibility
 
 - All responses own their strings, bytes, arrays and nested messages, including
   after close. Python dataclasses are frozen and arrays normalize to tuples.
@@ -122,8 +123,6 @@ The installed C++ package requires the matching native Wirelink development pack
   Parameter validation raises TypeError/ValueError; native RPC errors have distinct
   classes. Blocking native operations release the GIL.
 
-This SDK does not provide subscriptions, Serial/USB, Bulk, dynamic
-schemas, free-threaded Python, subinterpreters, or a stable C++ binary ABI.
 Multiple independent wheels can coexist. Linking SDKs with overlapping generated
 C symbol names into one C++ executable needs shared codec composition and is not
 provided by this standalone package generator.

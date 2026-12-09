@@ -1,0 +1,21 @@
+@dataclass(frozen=True, slots=True)
+class UsbBulk:
+    vid: int = 0x2fe3
+    pid: int = 0x574c
+    serial_number: str = ""
+    interface_number: int = 0
+    endpoint_in: int = 0x81
+    endpoint_out: int = 0x01
+    connect_timeout: float | None = None
+    _connect_timeout_ms: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_connect_timeout_ms",
+                           0 if self.connect_timeout is None else timeout_ms(self.connect_timeout))
+        _integer(self.vid, "vid", 1, 65535)
+        _integer(self.pid, "pid", 1, 65535)
+        if not isinstance(self.serial_number, str):
+            raise TypeError("serial_number must be a string")
+        _integer(self.interface_number, "interface_number", 0, 255)
+        _integer(self.endpoint_in, "endpoint_in", 0x80, 0xff)
+        _integer(self.endpoint_out, "endpoint_out", 1, 0x7f)

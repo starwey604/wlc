@@ -13,13 +13,39 @@ use crate::semantic::{FieldDefault, FieldSymbol, ResolvedType};
 pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
     let package = &plan.package;
     let name = &plan.options.name;
+    let class = plan.options.transport.class();
+    let (transport_class, args, params, values, stub_params) = match plan.options.transport {
+        super::SdkTransport::Udp => (
+            include_str!("templates/udp.py.in"),
+            "*transport.peer, *transport.bind",
+            "const std::string& peer_address, std::uint16_t peer_port, const std::string& bind_address, std::uint16_t bind_port",
+            "peer_address, peer_port, bind_address, bind_port",
+            "peer_address: str, peer_port: int, bind_address: str, bind_port: int",
+        ),
+        super::SdkTransport::Serial => (
+            include_str!("templates/serial.py.in"),
+            "transport.port, transport.baud_rate",
+            "const std::string& port, std::uint32_t baud_rate",
+            "port, baud_rate",
+            "port: str, baud_rate: int",
+        ),
+        super::SdkTransport::UsbBulk => (
+            include_str!("templates/usb_bulk.py.in"),
+            "transport.vid, transport.pid, transport.serial_number, transport.interface_number, transport.endpoint_in, transport.endpoint_out",
+            "std::uint16_t vid, std::uint16_t pid, const std::string& serial_number, std::uint8_t interface_number, std::uint8_t endpoint_in, std::uint8_t endpoint_out",
+            "vid, pid, serial_number, interface_number, endpoint_in, endpoint_out",
+            "vid: int, pid: int, serial_number: str, interface_number: int, endpoint_in: int, endpoint_out: int",
+        ),
+    };
+    let connect_template = |s: &str| s.replace("@CLASS@", class).replace("@ARGS@", args);
     files.insert(
         format!("python/{package}/_runtime.py"),
-        include_str!("templates/runtime.py").into(),
+        include_str!("templates/runtime.py")
+            .replace("# @TRANSPORT_CLASS@", transport_class.trim_end()),
     );
     files.insert(format!("python/{package}/py.typed"), String::new());
     let mut py = format!(
-        "# SPDX-License-Identifier: Apache-2.0\n\"\"\"Generated Wirelink SDK with synchronous and asyncio clients. Message data outlives the connection.\"\"\"\nfrom __future__ import annotations\n\nimport builtins as _builtins\nfrom dataclasses import dataclass as _dataclass\nfrom types import TracebackType as _TracebackType\nfrom typing import Any as _Any\nfrom . import _native, _runtime\nfrom ._runtime import (Udp, WirelinkError, ClosedError, RpcTimeoutError, CancelledError,\n    RejectedError, QueueFullError, TransportError, CodecError, InvalidArgumentError)\n\n__version__ = {}\ncore_version: str = _native.core_version\ncodegen_contract: str = _native.codegen_contract\nbinding_api: int = _native.binding_api\n",
+        "# SPDX-License-Identifier: Apache-2.0\n\"\"\"Generated Wirelink SDK with synchronous and asyncio clients. Message data outlives the connection.\"\"\"\nfrom __future__ import annotations\n\nimport builtins as _builtins\nfrom dataclasses import dataclass as _dataclass\nfrom types import TracebackType as _TracebackType\nfrom collections.abc import AsyncIterator as _AsyncIterator\nfrom typing import Any as _Any\nfrom . import _native, _runtime\nfrom ._runtime import ({class}, WirelinkError, ClosedError, RpcTimeoutError, CancelledError,\n    RejectedError, QueueFullError, TransportError, CodecError, InvalidArgumentError)\n\n__version__ = {}\ncore_version: str = _native.core_version\ncodegen_contract: str = _native.codegen_contract\nbinding_api: int = _native.binding_api\n",
         python_string(&plan.options.package_version)
     );
     for enumeration in &plan.enums {
@@ -101,7 +127,7 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         }
         py.push_str("        )\n");
     }
-    py.push_str(include_str!("templates/client.py.in"));
+    py.push_str(&connect_template(include_str!("templates/client.py.in")));
     for rpc in &plan.node.calls {
         let method = identifier(&rpc.name);
         let req = type_name(&rpc.request_name);
@@ -128,7 +154,13 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         }
         writeln!(py, "        ), timeout=timeout)\n\n    def {method}_request(self, request: {req}, *, timeout: float = 1.0) -> {resp}:\n        if not isinstance(request, {req}):\n            raise TypeError(\"request must be {req}\")\n        value, error = self._client.{method}(request._to_native(), _runtime.timeout_ms(timeout))\n        if error is not None:\n            _runtime._raise(error)\n        assert value is not None\n        return {resp}._from_native(value)").unwrap();
     }
-    py.push_str(include_str!("templates/async_client.py.in"));
+    stream_methods(plan, &mut py, false);
+    let mut async_client = connect_template(include_str!("templates/async_client.py.in"));
+    if !plan.node.recv_routes.is_empty() {
+        async_client = async_client.replace("super().__init__(native_client)", "super().__init__(native_client)\n        native_client.attach_recv_signal(self._signal)");
+    }
+    py.push_str(&async_client);
+    stream_methods(plan, &mut py, true);
     for rpc in &plan.node.calls {
         let method = identifier(&rpc.name);
         let req = type_name(&rpc.request_name);
@@ -155,7 +187,7 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         }
         writeln!(py, "        ), timeout=timeout)\n\n    async def {method}_request(self, request: {req}, *, timeout: float = 1.0) -> {resp}:\n        if not isinstance(request, {req}):\n            raise TypeError(\"request must be {req}\")\n        return await self._invoke(self._client.{method}_async, request._to_native(),\n                                  {resp}._from_native, _runtime.timeout_ms(timeout))").unwrap();
     }
-    py.push_str("\n\n__all__ = [\n    \"Client\", \"AsyncClient\", \"Udp\", \"WirelinkError\", \"ClosedError\", \"RpcTimeoutError\", \"CancelledError\",\n    \"RejectedError\", \"QueueFullError\", \"TransportError\", \"CodecError\", \"InvalidArgumentError\",\n    \"core_version\", \"codegen_contract\", \"binding_api\", \"__version__\",\n");
+    py.push_str(&format!("\n\n__all__ = [\n    \"Client\", \"AsyncClient\", \"{class}\", \"WirelinkError\", \"ClosedError\", \"RpcTimeoutError\", \"CancelledError\",\n    \"RejectedError\", \"QueueFullError\", \"TransportError\", \"CodecError\", \"InvalidArgumentError\",\n    \"core_version\", \"codegen_contract\", \"binding_api\", \"__version__\",\n"));
     for ty in plan
         .enums
         .iter()
@@ -262,16 +294,53 @@ nb::tuple write_array(const std::vector<T>& values, Write write) {
         let req = type_name(&rpc.request_name);
         writeln!(native, "      .def(\"{method}_async\", []({name}::Client& client, nb::tuple request, std::int64_t timeout_ms) {{\n        auto owned = read_{req}(request);\n        auto result = [&] {{\n          nb::gil_scoped_release release;\n          return client.{method}_async(owned, std::chrono::milliseconds(timeout_ms));\n        }}();\n        if (!result) return nb::make_tuple(nb::none(), wirelink::Error(result.error()));\n        return nb::make_tuple(std::move(result).value(), nb::none());\n      }})").unwrap();
     }
-    writeln!(native, "      ;\n  module.def(\"connect\", [](const std::string& peer_address, std::uint16_t peer_port,\n                           const std::string& bind_address, std::uint16_t bind_port, std::uint32_t connect_timeout_ms) {{\n    wirelink::UdpOptions options{{peer_address, peer_port, bind_address, bind_port}};\n    options.connect_timeout_ms = connect_timeout_ms;\n    auto result = [&] {{\n      nb::gil_scoped_release release;\n      return {name}::Client::connect(options);\n    }}();\n    if (!result) return nb::make_tuple(nb::none(), wirelink::Error(result.error()));\n    return nb::make_tuple(std::move(result).value(), nb::none());\n  }});\n}}").unwrap();
+    let mut stub = include_str!("templates/native.pyi.in").replace("@PARAMS@", stub_params);
+    for r in &plan.node.send_routes {
+        let m = identifier(&r.message_name);
+        let ty = type_name(&r.message_name);
+        writeln!(
+            native,
+            r#"      .def("send_{m}", [](Client& client, nb::tuple value) -> nb::object {{
+        auto owned = read_{ty}(value);
+        auto result = [&] {{ nb::gil_scoped_release release; return client.send_{m}(owned); }}();
+        return result ? nb::none() : nb::cast(wirelink::Error(result.error()));
+      }})"#
+        )
+        .unwrap();
+        writeln!(
+            stub,
+            "    def send_{m}(self, value: tuple[Any, ...]) -> Error | None: ..."
+        )
+        .unwrap();
+    }
+    if !plan.node.recv_routes.is_empty() {
+        native.push_str("      .def(\"attach_recv_signal\", [](Client& client, const wlc_python_signal_handle& signal) { client.attach_recv_signal(signal.value); })\n      .def_prop_ro(\"recv_closed\", &Client::recv_closed)\n");
+        stub.push_str("    def attach_recv_signal(self, signal: CompletionSignal) -> None: ...\n    @property\n    def recv_closed(self) -> bool: ...\n");
+    }
+    for r in &plan.node.recv_routes {
+        let m = identifier(&r.message_name);
+        let ty = type_name(&r.message_name);
+        writeln!(native, r#"      .def("recv_{m}", [](Client& client, std::int64_t timeout_ms) {{
+        auto result = [&] {{ nb::gil_scoped_release release; return client.recv_{m}(std::chrono::milliseconds(timeout_ms)); }}();
+        if (!result) return nb::make_tuple(nb::none(), wirelink::Error(result.error()));
+        return nb::make_tuple(write_{ty}(result.value()), nb::none());
+      }})
+      .def("try_recv_{m}", [](Client& client) -> nb::object {{
+        if (auto value = client.try_recv_{m}()) return write_{ty}(*value);
+        return nb::none();
+      }})
+      .def("recv_{m}_dropped", &Client::recv_{m}_dropped)"#).unwrap();
+        writeln!(stub, "    def recv_{m}(self, timeout_ms: int) -> tuple[tuple[Any, ...] | None, Error | None]: ...\n    def try_recv_{m}(self) -> tuple[Any, ...] | None: ...\n    def recv_{m}_dropped(self) -> int: ...").unwrap();
+    }
+    writeln!(native, "      ;\n  module.def(\"timeout_error\", [] {{ return wirelink::Error::local(WL_ERR_TIMEOUT); }});\n  module.def(\"connect\", []({params}, std::uint32_t connect_timeout_ms) {{\n    wirelink::{class}Options options{{{values}}};\n    options.connect_timeout_ms = connect_timeout_ms;\n    auto result = [&] {{\n      nb::gil_scoped_release release;\n      return {name}::Client::connect(options);\n    }}();\n    if (!result) return nb::make_tuple(nb::none(), wirelink::Error(result.error()));\n    return nb::make_tuple(std::move(result).value(), nb::none());\n  }});\n}}").unwrap();
     files.insert("src/python.cpp".into(), native);
-    let mut stub = include_str!("templates/native.pyi.in").to_owned();
     for rpc in &plan.node.calls {
         writeln!(stub, "    def {}(self, request: tuple[Any, ...], timeout_ms: int) -> tuple[tuple[Any, ...] | None, Error | None]: ...", identifier(&rpc.name)).unwrap();
     }
     for rpc in &plan.node.calls {
         writeln!(stub, "    def {}_async(self, request: tuple[Any, ...], timeout_ms: int) -> tuple[Operation{} | None, Error | None]: ...", identifier(&rpc.name), type_name(&rpc.response_name)).unwrap();
     }
-    stub.push_str("\ndef closed_error() -> Error: ...\ndef queue_full_error() -> Error: ...\n\nclass CompletionSignal:\n    def __init__(self) -> None: ...\n    def wait(self) -> bool: ...\n    def stop(self) -> None: ...\n");
+    stub.push_str("\ndef timeout_error() -> Error: ...\ndef closed_error() -> Error: ...\ndef queue_full_error() -> Error: ...\n\nclass CompletionSignal:\n    def __init__(self) -> None: ...\n    def wait(self) -> bool: ...\n    def stop(self) -> None: ...\n");
     for message in &plan.messages {
         if plan
             .node
@@ -283,6 +352,73 @@ nb::tuple write_array(const std::vector<T>& values, Write write) {
         }
     }
     files.insert(format!("python/{package}/_native.pyi"), stub);
+}
+
+fn stream_methods(plan: &Plan<'_>, py: &mut String, asynchronous: bool) {
+    let (prefix, wait) = if asynchronous {
+        ("async ", "await ")
+    } else {
+        ("", "")
+    };
+    for r in &plan.node.send_routes {
+        let m = identifier(&r.message_name);
+        let ty = type_name(&r.message_name);
+        let fields = &plan.message(r.message_id).fields;
+        write!(py, "\n    {prefix}def send_{m}(self").unwrap();
+        if !fields.is_empty() {
+            py.push_str(", *");
+        }
+        for f in fields {
+            write!(
+                py,
+                ", {}: {}{}",
+                identifier(&f.name),
+                field_python(f),
+                constructor_default(f)
+            )
+            .unwrap();
+        }
+        write!(py, ") -> None:\n        {wait}self.send_{m}_message({ty}(").unwrap();
+        for f in fields {
+            let f = identifier(&f.name);
+            write!(py, "{f}={f}, ").unwrap();
+        }
+        writeln!(
+            py,
+            "))\n\n    {prefix}def send_{m}_message(self, message: {ty}) -> None:"
+        )
+        .unwrap();
+        if asynchronous {
+            py.push_str("        self._check_loop()\n        if self._closing:\n            _runtime._raise(_native.closed_error())\n");
+        }
+        let send = if asynchronous {
+            format!("await _runtime.asyncio.to_thread(self._client.send_{m}, message._to_native())")
+        } else {
+            format!("self._client.send_{m}(message._to_native())")
+        };
+        writeln!(py, "        if not isinstance(message, {ty}):\n            raise TypeError(\"message must be {ty}\")\n        error = {send}\n        if error is not None:\n            _runtime._raise(error)").unwrap();
+    }
+    if asynchronous && !plan.node.recv_routes.is_empty() {
+        py.push_str("\n    def _drain_receivers(self) -> None:\n        closed = self._client.recv_closed\n");
+        for r in &plan.node.recv_routes {
+            let m = identifier(&r.message_name);
+            writeln!(
+                py,
+                "        self._drain_route(\"{m}\", self.try_recv_{m}, closed)"
+            )
+            .unwrap();
+        }
+    }
+    for r in &plan.node.recv_routes {
+        let m = identifier(&r.message_name);
+        let ty = type_name(&r.message_name);
+        if asynchronous {
+            writeln!(py, "\n    async def recv_{m}(self, *, timeout: float | None = 1.0) -> {ty}:\n        return await self._receive(\"{m}\", timeout)\n\n    async def iter_{m}(self) -> _AsyncIterator[{ty}]:\n        while True:\n            try:\n                item = await self.recv_{m}(timeout=None)\n            except ClosedError:\n                return\n            yield item").unwrap();
+        } else {
+            writeln!(py, "\n    def recv_{m}(self, *, timeout: float = 1.0) -> {ty}:\n        value, error = self._client.recv_{m}(_runtime.recv_timeout_ms(timeout))\n        if error is not None:\n            _runtime._raise(error)\n        assert value is not None\n        return {ty}._from_native(value)").unwrap();
+        }
+        writeln!(py, "\n    def try_recv_{m}(self) -> {ty} | None:\n        value = self._client.try_recv_{m}()\n        return None if value is None else {ty}._from_native(value)\n\n    def recv_{m}_dropped(self) -> int:\n        return self._client.recv_{m}_dropped()").unwrap();
+    }
 }
 
 fn scalar_python(ty: &ResolvedType) -> String {

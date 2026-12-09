@@ -70,7 +70,7 @@ enum Command {
         #[command(flatten)]
         selection: Selection,
     },
-    /// Generate an owning UDP C++20/Python SDK for a client node.
+    /// Generate an owning C++20/Python SDK for a client node.
     Sdk {
         schema: PathBuf,
         #[arg(long)]
@@ -81,6 +81,8 @@ enum Command {
         name: Option<String>,
         #[arg(long, default_value = "0.1.0.dev1")]
         package_version: String,
+        #[arg(long, value_enum, default_value = "udp")]
+        transport: wlc::SdkTransport,
         #[arg(long)]
         previous: Option<PathBuf>,
         #[arg(long)]
@@ -244,6 +246,7 @@ fn main() -> Result<()> {
             out_dir,
             name,
             package_version,
+            transport,
             previous: old,
             overwrite,
         } => {
@@ -258,6 +261,7 @@ fn main() -> Result<()> {
                 &wlc::SdkOptions {
                     name: name.unwrap_or_else(|| stem(&schema)),
                     package_version,
+                    transport,
                 },
             )
             .map_err(miette::Report::new)?;

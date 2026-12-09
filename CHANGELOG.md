@@ -2,6 +2,10 @@
 
 ## 0.0.99
 
+- SDK binding API 4 generates UDP, serial or USB bulk clients with ordinary
+  send/receive routes alongside RPC. Each receive route retains 64 owned values;
+  sync readers and async iterators wake on data or close.
+
 - Generate nodes with a leading `wl_node_t`, typed transport and
   synchronous binding entry points, and shared `wl_node_*` lifecycle operations.
 - Generate UDP SDKs with separate receive and send limits.

@@ -10,7 +10,7 @@ cmake -S sdk -B build/sdk -DCMAKE_PREFIX_PATH=/path/to/wirelink-install
 cmake --build build/sdk --parallel
 ```
 
-构建使用生成契约 1、SDK 源码 API 版本 3 的 WLC 与 Wirelink。SDK 包版本由作者指定。若有多个含 `call` 的节点须传 `--node`；无显式节点时可从顶层 `rpc` 合成客户端。生成器为目标节点生成静态处理器客户端，通过 `<node>_bind_instance` 绑定 UDP 传输，并按调用绑定完成回调。
+构建使用生成契约 1、SDK 源码 API 版本 4 的 WLC 与 Wirelink。SDK 包版本由作者指定。若有多个客户端节点须传 `--node`；无显式节点时可从顶层 `rpc` 合成客户端。生成器为目标节点生成静态处理器客户端，通过 `<node>_bind_instance` 绑定所选传输，并按调用绑定完成回调。
 
 ## 构建原生库或 Python wheel
 
@@ -20,7 +20,7 @@ CMake 将 `<name>_manifest.json` 中的生成契约与已安装的 Wirelink 包�
 
 ## 共用原生 owner，保存结果
 
-C 持有原子 port 存储、单对 `<name>.h/.c` 节点状态和类型化回调；C++ `Session` 排队执行 owner 命令并包装等待与 UDP I/O。同步和异步调用共用 **4 个原生 call slot**；`AsyncClient` 另限制最多 **8 个未交付操作**。host 命令队列有 32 项，每批最多处理 8 条。接纳成功前完成请求快照；接纳失败不创建调用或终态回调。
+C 持有原子 port 存储、单对 `<name>.h/.c` 节点状态和类型化回调；C++ `Session` 排队执行 owner 命令并包装等待与传输 I/O。同步和异步调用共用 **4 个原生 call slot**；`AsyncClient` 另限制最多 **8 个未交付操作**。host 命令队列有 32 项，每批最多处理 8 条。接纳成功前完成请求快照；接纳失败不创建调用或终态回调。
 
 `Operation<T>` 可复制，丢弃它不取消调用；自持响应与错误可跨越 client 生命周期。回调在返回前复制借用视图。C++ timeout 单位为毫秒（`1..INT32_MAX`）；Python timeout 单位为秒，向上取整到毫秒（上限 `2147483.647`），两者均计入 owner 命令排队等待时间。切勿在 owner 回调内阻塞或销毁 Session。
 
@@ -30,4 +30,6 @@ close 使未完成调用以 `ClosedError` 结束；显式 operation cancel 产�
 
 Python 阻塞等待会释放 GIL。`AsyncClient` 使用独立有界 completion worker 与 asyncio future；原生 owner 永不执行 Python 回调。使用 `with Client.connect(...)` 或 `async with AsyncClient.connect(...)` 确保有序 close/join。无会话客户端仅打开本地资源；配置了 `lease_ms` 的客户端会等待服务端确认租约。可用 `Udp(..., connect_timeout=0.5)` 将等待时间限制为半秒，默认 `None` 由租期决定。
 
-业务值拥有全部 string / bytes / 嵌套消息 / packed 数组；UTF-8 bound 按字节计算，NUL 合法，未知有符号枚举与浮点 bits 保留，optional 缺失与显式空值/默认值区分明确。wheel 私有静态链接原生依赖并使用独立 nanobind domain。当前生成器只提供 UDP RPC 客户端，不含订阅、Python 服务端、Serial/USB、动态 schema、free-threaded Python 与子解释器。
+业务值拥有全部 string / bytes / 嵌套消息 / packed 数组；UTF-8 bound 按字节计算，NUL 合法，未知有符号枚举与浮点 bits 保留，optional 缺失与显式空值/默认值区分明确。wheel 私有静态链接原生依赖并使用独立 nanobind domain。
+
+`--transport` 可选 `udp`（默认）、`serial`、`usb_bulk`。串口使用 COBS/CRC16，USB bulk 使用原生帧及 512 字节对齐的 RX 槽。客户端可组合 `call`、`send`、`recv`。每条接收路由保留最近 64 条消息，`recv_<msg>_dropped()` 统计被替换的旧消息。关闭后先读完缓冲消息，再报告 `ClosedError`；接收超时抛出 `RpcTimeoutError`。异步客户端也可通过 `async for item in client.iter_<msg>()` 读取至关闭。

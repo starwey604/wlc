@@ -640,13 +640,21 @@ pub fn sdk_node(
     if let Some(name) = name {
         return select_nodes(nodes, Some(name), false).map(|mut n| n.remove(0));
     }
-    let clients: Vec<_> = nodes.iter().filter(|n| !n.calls.is_empty()).collect();
+    let clients: Vec<_> = nodes
+        .iter()
+        .filter(|n| {
+            !n.calls.is_empty()
+                || (n.serves.is_empty()
+                    && n.session_role != Some(SessionRole::Server)
+                    && (!n.send_routes.is_empty() || !n.recv_routes.is_empty()))
+        })
+        .collect();
     match clients.as_slice() {
         [node] => Ok((*node).clone()),
         [] => {
             if ast.rpcs.is_empty() {
                 return Err(error(
-                    "SDK requires a call node or top-level RPC declarations",
+                    "SDK requires a client node or top-level RPC declarations",
                 ));
             }
             let mut node = Node::new("client");

@@ -8,7 +8,7 @@ use crate::{
     SemanticModel,
     ast::Cardinality,
     codegen::{c_identifier, plan::CModel},
-    node::{Framing, Node, SessionRole},
+    node::{Node, SessionRole},
     semantic::{EnumSymbol, FieldSymbol, MessageSymbol, ResolvedType, Symbol},
 };
 
@@ -83,16 +83,15 @@ impl<'a> Plan<'a> {
         if node.session_role == Some(SessionRole::Server) {
             return Err(error("SDK generation requires a client session role"));
         }
-        if !node.has_rpc_client() {
-            return Err(error("SDK generation requires a node with RPC call routes"));
-        }
-        if !node.send_routes.is_empty() || !node.recv_routes.is_empty() || !node.serves.is_empty() {
+        if !node.serves.is_empty() {
             return Err(error(
-                "SDK generation supports RPC-client-only nodes; select a separate host node for ordinary messages or service handlers",
+                "SDK generation does not support service handlers (`serve`)",
             ));
         }
-        if node.framing != Framing::Native {
-            return Err(error("UDP SDK generation requires framing = native"));
+        if node.calls.is_empty() && node.send_routes.is_empty() && node.recv_routes.is_empty() {
+            return Err(error(
+                "SDK generation requires a node with at least one call, send, or recv route",
+            ));
         }
         let c = CModel::new(schema, name).map_err(|e| error(e.to_string()))?;
         let rpc_plan =
@@ -108,6 +107,8 @@ impl<'a> Plan<'a> {
                 "Client",
                 "AsyncClient",
                 "Udp",
+                "Serial",
+                "UsbBulk",
                 "WirelinkError",
                 "ClosedError",
                 "RpcTimeoutError",
@@ -194,6 +195,9 @@ impl<'a> Plan<'a> {
                 "local_port",
                 "notify",
                 "last_error",
+                "attach_recv_signal",
+                "recv_closed",
+                "from_session",
             ]
             .map(str::to_owned),
         );
@@ -240,6 +244,39 @@ impl<'a> Plan<'a> {
                     )));
                 }
             }
+        }
+        for route in node.send_routes.iter().chain(&node.recv_routes) {
+            let id = route.message_id;
+            let plan = crate::codec_plan::CodecPlan::selected(schema, route.codec, [id])
+                .map_err(|e| error(e.to_string()))?;
+            if plan.messages[&id].max_encoded_size.is_none_or(|n| n > 2048) {
+                return Err(error(format!(
+                    "{}: SDK message requires a finite 2048-byte payload bound",
+                    route.message_name
+                )));
+            }
+        }
+        for route in &node.send_routes {
+            let m = identifier(&route.message_name);
+            for symbol in [format!("send_{m}"), format!("send_{m}_message")] {
+                insert(&mut methods, symbol, &route.message_name)?;
+            }
+        }
+        for route in &node.recv_routes {
+            let m = identifier(&route.message_name);
+            for symbol in [
+                format!("recv_{m}"),
+                format!("try_recv_{m}"),
+                format!("recv_{m}_dropped"),
+                format!("iter_{m}"),
+            ] {
+                insert(&mut methods, symbol, &route.message_name)?;
+            }
+            insert(
+                &mut bridge,
+                format!("push_{}", c_identifier(&route.message_name)),
+                &route.message_name,
+            )?;
         }
         Ok(Self {
             options,

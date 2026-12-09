@@ -26,6 +26,6 @@ pub use node::{Node, NodeError, analyze_nodes};
 pub use node_codegen::{GeneratedNodeC, generate_node_c};
 pub use parser::{ParseError, parse_schema};
 pub use sdk_codegen::{
-    BINDING_API_VERSION, GeneratedSdk, SdkCodegenError, SdkOptions, generate_sdk,
+    BINDING_API_VERSION, GeneratedSdk, SdkCodegenError, SdkOptions, SdkTransport, generate_sdk,
 };
 pub use semantic::{SemanticErrors, SemanticModel, analyze_schema, check_compatibility};

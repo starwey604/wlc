@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: starwey604/wirelink
-          ref: ${{ inputs.wirelink_ref || '32715496ec04b739260c3913c0fb7b7ec2f35c79' }}
+          ref: ${{ inputs.wirelink_ref || '9fbca43a71ff75daeaa86d9f2347ddf531d0fa8b' }}
           path: wirelink
       - uses: actions/checkout@v7
         with:

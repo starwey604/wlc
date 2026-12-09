@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Generate an owned C++20 / typed Python synchronous/asynchronous UDP SDK project.
+//! Generate an owned C++20 / typed Python synchronous/asynchronous SDK project.
 use std::collections::BTreeMap;
 
 use miette::Diagnostic;
@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::{
     ManifestArtifact, SemanticModel, generate_codegen_manifest,
-    node::{Handlers, Node},
+    node::{Framing, Handlers, Node},
     node_identity,
 };
 
@@ -17,7 +17,33 @@ mod plan;
 mod python;
 
 /// Host source API revision, independent of the generated-code contract.
-pub const BINDING_API_VERSION: u32 = 3;
+pub const BINDING_API_VERSION: u32 = 4;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum SdkTransport {
+    #[default]
+    Udp,
+    Serial,
+    UsbBulk,
+}
+
+impl SdkTransport {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Udp => "udp",
+            Self::Serial => "serial",
+            Self::UsbBulk => "usb_bulk",
+        }
+    }
+    fn class(self) -> &'static str {
+        match self {
+            Self::Udp => "Udp",
+            Self::Serial => "Serial",
+            Self::UsbBulk => "UsbBulk",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SdkOptions {
@@ -25,6 +51,17 @@ pub struct SdkOptions {
     pub name: String,
     /// MAJOR.MINOR.PATCH, optionally followed by .devN.
     pub package_version: String,
+    pub transport: SdkTransport,
+}
+
+impl Default for SdkOptions {
+    fn default() -> Self {
+        Self {
+            name: "client".into(),
+            package_version: "0.1.0.dev1".into(),
+            transport: SdkTransport::Udp,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,6 +85,25 @@ pub fn generate_sdk(
     let name = &options.name;
     let mut client = node.clone();
     client.name = name.clone();
+    match options.transport {
+        SdkTransport::Serial if matches!(node.framing, Framing::Native | Framing::CobsCrc16) => {
+            client.framing = Framing::CobsCrc16;
+        }
+        SdkTransport::Udp if node.framing == Framing::Native => {}
+        SdkTransport::UsbBulk if node.framing == Framing::Native => {
+            client.rx_unit_align = client.rx_unit_align.max(512);
+        }
+        transport => {
+            return Err(SdkCodegenError(format!(
+                "{} SDK does not support framing = {}",
+                transport.name(),
+                node.framing.name()
+            )));
+        }
+    }
+    for route in &mut client.recv_routes {
+        route.handler = None;
+    }
     client.handlers = Handlers::Static;
     // Session installs its lifecycle callbacks on the bound host node.
     client.on_session_open = None;

@@ -30,6 +30,7 @@ fn sdk(schema: &str, node: &str) -> Result<wlc::GeneratedSdk, wlc::SdkCodegenErr
         &model,
         &node,
         &SdkOptions {
+            transport: Default::default(),
             name: "device".into(),
             package_version: "0.1.0.dev1".into(),
         },
@@ -79,26 +80,18 @@ fn rejects_unsupported_nodes_before_emission() {
             "node host { lease_ms=30; session_role=server; call Call(Request)->Response; }",
             "SDK generation requires a client session role",
         ),
-        ("node host { send Request; }", "RPC call routes"),
+        ("node host {}", "at least one call, send, or recv route"),
         (
             "node host { serve Call(Request) -> Response; }",
-            "RPC call routes",
+            "service handlers",
         ),
         (
             "node host { framing = cobs_crc16; call Call(Request) -> Response; }",
             "framing",
         ),
         (
-            "node host { send Notice; call Call(Request) -> Response; }",
-            "RPC-client-only",
-        ),
-        (
-            "node host { recv Notice; call Call(Request) -> Response; }",
-            "RPC-client-only",
-        ),
-        (
             "node host { serve Call(Request) -> Response; call Call; }",
-            "RPC-client-only",
+            "service handlers",
         ),
     ] {
         assert!(
@@ -106,6 +99,53 @@ fn rejects_unsupported_nodes_before_emission() {
                 .unwrap_err()
                 .to_string()
                 .contains(diagnostic)
+        );
+    }
+}
+
+#[test]
+fn stream_only_clients_select_their_layout_and_default_handler() {
+    use wlc::SdkTransport::{Serial, Udp, UsbBulk};
+    for routes in [
+        "send Notice;",
+        "recv Notice = app_handler;",
+        "send Notice; recv Notice;",
+    ] {
+        let (model, node) = resolve(SIMPLE, &format!("node host {{ {routes} }}")).unwrap();
+        for transport in [Udp, Serial, UsbBulk] {
+            let options = SdkOptions {
+                name: "device".into(),
+                transport,
+                ..Default::default()
+            };
+            let generated = generate_sdk(&model, &node, &options).unwrap();
+            let source = &generated.files["generated/device.c"];
+            assert!(!source.contains("app_handler"));
+            assert_eq!(source.contains("WL_NODE_COBS_CRC16"), transport == Serial);
+            assert_eq!(
+                generated.files["generated/device.h"].contains("DEVICE_RX_UNIT_SIZE 512U"),
+                transport == UsbBulk
+            );
+            assert_eq!(
+                source.contains("device_on_notice(self, &message)"),
+                routes.contains("recv")
+            );
+        }
+    }
+    let (model, node) =
+        resolve(SIMPLE, "node host { framing = cobs_crc16; recv Notice; }").unwrap();
+    for transport in [Udp, Serial, UsbBulk] {
+        assert_eq!(
+            generate_sdk(
+                &model,
+                &node,
+                &SdkOptions {
+                    transport,
+                    ..Default::default()
+                }
+            )
+            .is_ok(),
+            transport == Serial
         );
     }
 }
@@ -131,6 +171,20 @@ fn rejects_unbounded_and_oversized_messages_with_a_diagnostic() {
 #[test]
 fn rejects_public_names_that_collide_after_mapping() {
     for (schema, node) in [
+        (
+            SIMPLE,
+            "node host { recv Notice; call RecvNoticeDropped(Request) -> Response; }",
+        ),
+        (
+            SIMPLE,
+            "node host { recv Notice; call PushNotice(Request) -> Response; }",
+        ),
+        (
+            SIMPLE,
+            "node host { send Notice; call SendNoticeMessage(Request) -> Response; }",
+        ),
+        ("message UsbBulk @id(1) {}", "node host { send UsbBulk; }"),
+        ("message Serial @id(1) {}", "node host { recv Serial; }"),
         (
             "version 1; enum DeviceSdkCall @id(7) { X = 0; } message Request @id(1) {} message Response @id(2) {}",
             RPC,
@@ -189,6 +243,7 @@ fn rejects_unsafe_project_options() {
                 &model,
                 &node,
                 &SdkOptions {
+                    transport: Default::default(),
                     name: name.into(),
                     package_version: "1.0.0".into()
                 }
@@ -210,6 +265,7 @@ fn rejects_unsafe_project_options() {
                 &model,
                 &node,
                 &SdkOptions {
+                    transport: Default::default(),
                     name: "device".into(),
                     package_version: version.into()
                 }
@@ -241,7 +297,7 @@ fn cpp_values_round_trip_through_the_real_c_codec() {
             r#"
 import sys, types
 native = types.ModuleType("device_sdk._native")
-native.core_version, native.codegen_contract, native.binding_api = "test", "1", 3
+native.core_version, native.codegen_contract, native.binding_api = "test", "1", 4
 sys.modules[native.__name__] = native
 from device_sdk import CanBatch, CanFrame, Mode
 frame = CanFrame(42, b"abc")
@@ -599,4 +655,92 @@ fn cli_requires_selection_for_multiple_clients_and_synthesizes_only_without_clie
         explicit,
         fs::read(output.join("generated/device.h")).unwrap()
     );
+}
+
+/// Exercises installed optional components, native extension loading, and real I/O.
+/// See docs/sdk.md for the Linux development dependencies.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires an installed Wirelink host with serial/USB, backend sources, and nanobind"]
+fn compiled_transport_sdks() {
+    let prefix = std::env::var("WLC_TEST_WIRELINK_PREFIX").expect("set WLC_TEST_WIRELINK_PREFIX");
+    let backend = std::env::var_os("WIRELINK_ASTRIAL_SOURCE_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| wirelink_root().with_file_name("astrial"));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sdk/streams");
+    let run = |command: &mut Command| {
+        let result = command.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{command:?}\n{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    for transport in ["udp", "serial", "usb_bulk"] {
+        let temp = tempdir().unwrap();
+        let dir = temp.path();
+        let schema = dir.join("stream.wl");
+        let lease = if transport == "udp" {
+            "lease_ms = 2000; session_role = client;"
+        } else {
+            ""
+        };
+        fs::write(&schema, format!("message Batch @id(1) {{ repeated uint16 values<3> @id(1); }}
+            message Request @id(2) {{ uint32 number @id(1); }}
+            message Reply @id(3) {{ uint32 number @id(1); }}
+            node host {{ {lease} call Echo(Request) -> Reply; send Batch; recv Batch = app_recv; }}")).unwrap();
+        let sdk = dir.join("sdk");
+        let build = dir.join("build");
+        run(Command::new(env!("CARGO_BIN_EXE_wlc"))
+            .arg("sdk")
+            .arg(schema)
+            .args(["--transport", transport, "--out-dir"])
+            .arg(&sdk));
+        let tests = sdk.join("tests");
+        fs::create_dir(&tests).unwrap();
+        fs::copy(fixtures.join("client.cpp"), tests.join("client.cpp")).unwrap();
+        fs::write(tests.join("CMakeLists.txt"), format!("add_executable(stream_client_test client.cpp)\ntarget_link_libraries(stream_client_test PRIVATE StreamSdk::client)\ntarget_compile_definitions(stream_client_test PRIVATE TEST_{transport})\ntarget_compile_options(stream_client_test PRIVATE -UNDEBUG -Wall -Wextra -Wpedantic -Werror)\n")).unwrap();
+        let mut config = Command::new("cmake");
+        config
+            .arg("-S")
+            .arg(&sdk)
+            .arg("-B")
+            .arg(&build)
+            .args([
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DSTREAM_BUILD_PYTHON=ON",
+                "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
+            ])
+            .arg(format!("-DCMAKE_PREFIX_PATH={prefix}"))
+            .arg(format!(
+                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={}",
+                sdk.join("python/stream_sdk").display()
+            ));
+        if transport != "udp" {
+            config
+                .arg(format!(
+                    "-DCMAKE_PROJECT_StreamSdk_INCLUDE={}",
+                    fixtures.join("backend.cmake").display()
+                ))
+                .arg(format!(
+                    "-DWIRELINK_ASTRIAL_SOURCE_DIR={}",
+                    backend.display()
+                ))
+                .arg(format!(
+                    "-DTEST_USB={}",
+                    if transport == "usb_bulk" { "ON" } else { "OFF" }
+                ));
+        }
+        run(&mut config);
+        run(Command::new("cmake")
+            .arg("--build")
+            .arg(&build)
+            .args(["--parallel", "4"]));
+        run(Command::new("python3")
+            .arg(fixtures.join("peer.py"))
+            .arg(transport)
+            .arg(build.join("tests/stream_client_test"))
+            .env("PYTHONPATH", sdk.join("python")));
+    }
 }

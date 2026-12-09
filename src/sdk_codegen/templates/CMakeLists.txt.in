@@ -4,7 +4,7 @@ project(@CMAKE_PACKAGE@ VERSION @CMAKE_VERSION@ LANGUAGES C CXX)
 include(CTest)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
-find_package(Wirelink CONFIG REQUIRED COMPONENTS cpp_host)
+find_package(Wirelink CONFIG REQUIRED COMPONENTS @COMPONENTS@)
 foreach(dependency cpp_host platform)
   if(NOT TARGET Wirelink::${dependency})
     message(FATAL_ERROR "Install Wirelink with CPP_BINDINGS and PLATFORM enabled")
@@ -28,7 +28,7 @@ target_include_directories(@NAME@_client PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
   PRIVATE generated)
-target_link_libraries(@NAME@_client PUBLIC Wirelink::cpp_host PRIVATE Wirelink::platform)
+target_link_libraries(@NAME@_client PUBLIC @LIBRARIES@ PRIVATE Wirelink::platform)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
   "{\n  \"format\": \"wirelink-sdk-build-v3\",\n  \"namespace\": \"@NAME@\",\n  \"endpoint_contract\": 1\n}\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
@@ -58,7 +58,7 @@ if(@UPPER@_BUILD_PYTHON)
     OUTPUT_VARIABLE _nanobind_dir OUTPUT_STRIP_TRAILING_WHITESPACE
     COMMAND_ERROR_IS_FATAL ANY)
   find_package(nanobind 3 CONFIG REQUIRED PATHS "${_nanobind_dir}")
-  foreach(dependency endpoint host udp platform cpp_host)
+  foreach(dependency endpoint host udp platform cpp_host@STATIC_DEPS@)
     get_target_property(_type Wirelink::${dependency} TYPE)
     if(NOT _type STREQUAL "STATIC_LIBRARY")
       message(FATAL_ERROR "The self-contained SDK wheel requires static Wirelink::${dependency}")

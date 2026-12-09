@@ -1,0 +1,13 @@
+@dataclass(frozen=True, slots=True)
+class Serial:
+    port: str
+    baud_rate: int = 115200
+    connect_timeout: float | None = None
+    _connect_timeout_ms: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_connect_timeout_ms",
+                           0 if self.connect_timeout is None else timeout_ms(self.connect_timeout))
+        if not isinstance(self.port, str) or not self.port or "\0" in self.port:
+            raise ValueError("port must be a nonempty string without NUL")
+        _integer(self.baud_rate, "baud_rate", 1, 2**32 - 1)
