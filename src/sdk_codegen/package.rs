@@ -93,6 +93,10 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
     }
     if transport == super::SdkTransport::Serial {
         files.insert(
+            "licenses/asio.txt".into(),
+            include_str!("templates/licenses/asio.txt").into(),
+        );
+        files.insert(
             "licenses/readerwriterqueue.txt".into(),
             include_str!("templates/licenses/readerwriterqueue.txt").into(),
         );
@@ -102,10 +106,6 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         (
             "licenses/wirelink.txt",
             include_str!("templates/licenses/wirelink.txt"),
-        ),
-        (
-            "licenses/asio.txt",
-            include_str!("templates/licenses/asio.txt"),
         ),
         (
             "licenses/nanobind.txt",

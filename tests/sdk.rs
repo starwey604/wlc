@@ -119,6 +119,10 @@ fn stream_only_clients_select_their_layout_and_default_handler() {
                 ..Default::default()
             };
             let generated = generate_sdk(&model, &node, &options).unwrap();
+            assert_eq!(
+                generated.files.contains_key("licenses/asio.txt"),
+                transport == Serial
+            );
             let source = &generated.files["generated/device.c"];
             assert!(!source.contains("app_handler"));
             assert_eq!(source.contains("WL_NODE_COBS_CRC16"), transport == Serial);

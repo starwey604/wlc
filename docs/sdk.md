@@ -29,7 +29,7 @@ Buffered messages drain before `ClosedError`; receive deadlines raise `RpcTimeou
 
 ## Build native libraries or a Python wheel
 
-Install Wirelink with `WIRELINK_BUILD_CPP_BINDINGS=ON` and standalone Asio headers. This enables the host runtime, UDP adapter, platform and position-independent code. Generated C ships inside the SDK source package, so building it needs no Rust/WLC checkout. CMake defaults `<NAME>_BUILD_PYTHON=OFF`; wheel packaging enables it, and `BUILD_TESTING` controls hand-written tests. See the generated README for exact package commands and the [Calculator guide](https://github.com/starwey604/wirelink/blob/main/examples/06_bindings/GUIDE.md) for a runnable C service and Python tests.
+Install Wirelink with `WIRELINK_BUILD_CPP_BINDINGS=ON`. This enables the host runtime, UDP adapter, platform and position-independent code. Generated C ships inside the SDK source package, so building it needs no Rust/WLC checkout. CMake defaults `<NAME>_BUILD_PYTHON=OFF`; wheel packaging enables it, and `BUILD_TESTING` controls hand-written tests. See the generated README for exact package commands and the [Calculator guide](https://github.com/starwey604/wirelink/blob/main/examples/06_bindings/GUIDE.md) for a runnable C service and Python tests.
 
 For a serial or USB SDK, enable the matching Wirelink adapter when installing
 Wirelink. Before the generated project's `find_package`, supply its matching

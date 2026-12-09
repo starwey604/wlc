@@ -45,9 +45,8 @@ Use a different SDK name for each independently distributed schema package.
 
 Build and install Wirelink with the same generated-code contract. Set
 `WIRELINK_BUILD_CPP_BINDINGS=ON` and `BUILD_SHARED_LIBS=OFF` to build static
-native dependencies with position-independent code.@BUILD_NOTE@ If standalone Asio headers
-are outside the search paths, set `WIRELINK_ASIO_INCLUDE_DIR` to the directory
-containing `asio.hpp`. The SDK source distribution includes the generated C.
+native dependencies with position-independent code.@BUILD_NOTE@
+The SDK source distribution includes the generated C.
 
 ```sh
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release \
