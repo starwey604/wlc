@@ -1,6 +1,12 @@
 //! Deterministic provenance manifests for generated artifacts.
 
-use std::fmt::Write;
+use crate::{
+    codec_plan::{CodecPlan, CodecProfile},
+    codegen::upper_snake,
+    node::{Capacity, Framing, Handlers, MsgPolicy, Node, SessionRole, TxPriority},
+};
+use serde::Serialize;
+use std::collections::BTreeMap;
 
 use crate::{
     identity::schema_identity,
@@ -29,146 +35,221 @@ pub struct ManifestArtifact<'a> {
     pub contents: &'a [u8],
 }
 
-/// Emit stable JSON without timestamps, source paths, host details, or map
-/// iteration order. Artifact paths are sorted lexically before emission.
+#[derive(Serialize)]
+struct Compiler {
+    name: &'static str,
+    version: &'static str,
+    codegen_contract: u16,
+}
+#[derive(Serialize)]
+struct Identity {
+    algorithm: &'static str,
+    schema: String,
+    node: Option<String>,
+}
+#[derive(Serialize)]
+struct Artifact<'a> {
+    path: &'a str,
+    size: usize,
+    digest: String,
+}
+#[derive(Serialize)]
+struct BoundedField<'a> {
+    message: &'a str,
+    message_id: u16,
+    field: &'a str,
+    field_number: u16,
+    kind: &'static str,
+    max_length: u16,
+}
+#[derive(Serialize)]
+struct CodegenManifest<'a> {
+    format: &'static str,
+    compiler: Compiler,
+    module: &'a str,
+    identity: Identity,
+    codec_formats: BTreeMap<String, String>,
+    bounded_fields: Vec<BoundedField<'a>>,
+    artifact_digest_algorithm: &'static str,
+    artifacts: Vec<Artifact<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nodes: Option<&'a [NodeManifestEntry<'a>]>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct NodeManifestEntry<'a> {
+    name: &'a str,
+    framing: Framing,
+    handlers: Handlers,
+    timeout_ms: u32,
+    rx_slots: u8,
+    rx_unit_size: u16,
+    request_frame_capacity: u64,
+    reply_frame_capacity: u64,
+    message_frame_capacity: u64,
+    rx_frame_capacity: u64,
+    tx_frame_capacity: u64,
+    rx_wire_capacity: u64,
+    tx_wire_capacity: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rx_unit_align: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lease_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_role: Option<SessionRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tx_msg_slots: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    msg_policy: Option<MsgPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tx_priority: Option<TxPriority>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_payload: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_route_id: Option<u16>,
+}
+
+impl<'a> NodeManifestEntry<'a> {
+    pub(crate) fn new(n: &'a Node, c: Capacity) -> Self {
+        Self {
+            name: &n.name,
+            framing: n.framing,
+            handlers: n.handlers,
+            timeout_ms: n.timeout_ms,
+            rx_slots: n.rx_slots,
+            rx_unit_size: c.rx_unit_size,
+            request_frame_capacity: c.request,
+            reply_frame_capacity: c.reply,
+            message_frame_capacity: c.message,
+            rx_frame_capacity: c.rx,
+            tx_frame_capacity: c.tx,
+            rx_wire_capacity: c.rx_wire,
+            tx_wire_capacity: c.tx_wire,
+            rx_unit_align: (n.rx_unit_align > 1).then_some(n.rx_unit_align),
+            lease_ms: (n.lease_ms > 0).then_some(n.lease_ms),
+            session_role: n.session_role,
+            tx_msg_slots: (n.tx_msg_slots != 1).then_some(n.tx_msg_slots),
+            msg_policy: (n.msg_policy != MsgPolicy::Block).then_some(n.msg_policy),
+            tx_priority: (n.tx_priority != TxPriority::Fifo).then_some(n.tx_priority),
+            max_payload: (n.max_payload != 2048).then_some(n.max_payload),
+            max_route_id: (n.max_route_id != u16::MAX).then_some(n.max_route_id),
+        }
+    }
+}
+
+pub(crate) fn pretty_json(value: &impl Serialize) -> String {
+    let mut json = serde_json::to_string_pretty(value).expect("serializable manifest");
+    json.push('\n');
+    json
+}
+
+/// Emit provenance for a standalone schema using the default codec.
 pub fn generate_codegen_manifest(
     module: &str,
     schema: &SemanticModel,
     node_identity: Option<u64>,
     artifacts: &[ManifestArtifact<'_>],
 ) -> String {
-    let schema_identity = schema_identity(schema);
-    let mut artifacts = artifacts.iter().collect::<Vec<_>>();
-    artifacts.sort_by(|left, right| {
-        left.path
-            .cmp(right.path)
-            .then_with(|| left.contents.cmp(right.contents))
-    });
+    match CodecPlan::new(schema, CodecProfile::SchemaV1) {
+        Ok(plan) => codegen_manifest(module, schema, node_identity, artifacts, &plan, None),
+        // Standalone provenance describes caller-supplied bytes. Even if an encoded
+        // size exceeds u64, its default codec is still known for every message.
+        Err(_) => {
+            let formats = schema
+                .declarations
+                .iter()
+                .filter_map(|symbol| match symbol {
+                    Symbol::Message(m) => Some(codec_format(&m.name, CodecProfile::SchemaV1)),
+                    Symbol::Enum(_) => None,
+                })
+                .collect();
+            serialize_manifest(module, schema, node_identity, artifacts, formats, None)
+        }
+    }
+}
 
-    let mut output = String::new();
-    output.push_str("{\n  \"format\": ");
-    push_json_string(&mut output, CODEGEN_MANIFEST_FORMAT);
-    output.push_str(",\n  \"compiler\": {\n    \"name\": ");
-    push_json_string(&mut output, COMPILER_NAME);
-    output.push_str(",\n    \"version\": ");
-    push_json_string(&mut output, COMPILER_VERSION);
-    writeln!(
-        output,
-        ",\n    \"codegen_contract\": {CODEGEN_CONTRACT}\n  }},"
+fn codec_format(name: &str, profile: CodecProfile) -> (String, String) {
+    (
+        format!("{}_CODEC_FORMAT", upper_snake(name)),
+        profile.name().to_owned(),
     )
-    .unwrap();
-    output.push_str("  \"module\": ");
-    push_json_string(&mut output, module);
-    output.push_str(",\n  \"identity\": {\n    \"algorithm\": ");
-    push_json_string(&mut output, crate::IDENTITY_ALGORITHM);
-    write!(
-        output,
-        ",\n    \"schema\": \"0x{schema_identity:016x}\",\n    \"node\": "
-    )
-    .unwrap();
-    match node_identity {
-        Some(identity) => write!(output, "\"0x{identity:016x}\"").unwrap(),
-        None => output.push_str("null"),
-    }
-    output.push_str("\n  },\n");
-    let managed_wire = artifacts.iter().find_map(|artifact| {
-        let text = std::str::from_utf8(artifact.contents).ok()?;
-        text.lines().find_map(|line| {
-            let mut words = line.split_whitespace();
-            if words.next()? != "#define" || !words.next()?.ends_with("_RPC_MANAGED_WIRE_FORMAT") {
-                return None;
-            }
-            words.next()?.strip_prefix('"')?.strip_suffix('"')
-        })
-    });
-    if let Some(wire) = managed_wire {
-        output.push_str("  \"managed_rpc_wire_format\": ");
-        push_json_string(&mut output, wire);
-        output.push_str(",\n");
-    }
-    let mut codecs = std::collections::BTreeMap::new();
-    for artifact in &artifacts {
-        if let Ok(text) = std::str::from_utf8(artifact.contents) {
-            for line in text.lines() {
-                let mut words = line.split_whitespace();
-                if words.next() != Some("#define") {
-                    continue;
-                }
-                if let (Some(name), Some(format)) = (words.next(), words.next())
-                    && (name.ends_with("_CODEC_FORMAT") || name.ends_with("_RPC_BODY_FORMAT"))
-                {
-                    codecs.insert(name, format.trim_matches('"'));
-                }
-            }
-        }
-    }
-    output.push_str("  \"codec_formats\": {");
-    for (index, (symbol, format)) in codecs.iter().enumerate() {
-        if index != 0 {
-            output.push(',');
-        }
-        output.push_str("\n    ");
-        push_json_string(&mut output, symbol);
-        output.push_str(": ");
-        push_json_string(&mut output, format);
-    }
-    output.push_str("\n  },\n");
-    output.push_str("  \"bounded_fields\": [\n");
-    let bounded_fields = schema
-        .declarations
+}
+
+pub(crate) fn codegen_manifest(
+    module: &str,
+    schema: &SemanticModel,
+    node_identity: Option<u64>,
+    artifacts: &[ManifestArtifact<'_>],
+    codecs: &CodecPlan<'_>,
+    nodes: Option<&[NodeManifestEntry<'_>]>,
+) -> String {
+    let formats = codecs
+        .messages
+        .values()
+        .map(|m| codec_format(&m.message.name, m.profile))
+        .collect();
+    serialize_manifest(module, schema, node_identity, artifacts, formats, nodes)
+}
+
+fn serialize_manifest(
+    module: &str,
+    schema: &SemanticModel,
+    node_identity: Option<u64>,
+    artifacts: &[ManifestArtifact<'_>],
+    codec_formats: BTreeMap<String, String>,
+    nodes: Option<&[NodeManifestEntry<'_>]>,
+) -> String {
+    let mut artifacts = artifacts.to_vec();
+    artifacts.sort_by_key(|a| (a.path, a.contents));
+    let artifacts = artifacts
         .iter()
-        .filter_map(|symbol| match symbol {
-            Symbol::Message(message) => Some(message.fields.iter().filter_map(move |field| {
-                let max_length = field.max_length?;
-                let kind = match field.ty {
-                    ResolvedType::Bytes => "bytes",
-                    ResolvedType::String => "string",
-                    _ => unreachable!("only string and bytes fields may carry a bound"),
-                };
-                Some((message, field, kind, max_length))
-            })),
-            Symbol::Enum(_) => None,
+        .map(|a| Artifact {
+            path: a.path,
+            size: a.contents.len(),
+            digest: format!("0x{:016x}", artifact_digest(a.contents)),
         })
-        .flatten()
-        .collect::<Vec<_>>();
-    for (index, (message, field, kind, max_length)) in bounded_fields.iter().enumerate() {
-        output.push_str("    {\"message\": ");
-        push_json_string(&mut output, &message.name);
-        write!(output, ", \"message_id\": {}, \"field\": ", message.id).unwrap();
-        push_json_string(&mut output, &field.name);
-        writeln!(
-            output,
-            ", \"field_number\": {}, \"kind\": \"{kind}\", \"max_length\": {max_length}}}{}",
-            field.number,
-            if index + 1 == bounded_fields.len() {
-                ""
-            } else {
-                ","
+        .collect();
+    let mut bounded_fields = Vec::new();
+    for symbol in &schema.declarations {
+        if let Symbol::Message(m) = symbol {
+            for f in &m.fields {
+                if let Some(max_length) = f.max_length {
+                    let kind = match f.ty {
+                        ResolvedType::Bytes => "bytes",
+                        ResolvedType::String => "string",
+                        _ => unreachable!("only string and bytes fields may carry a bound"),
+                    };
+                    bounded_fields.push(BoundedField {
+                        message: &m.name,
+                        message_id: m.id,
+                        field: &f.name,
+                        field_number: f.number,
+                        kind,
+                        max_length,
+                    });
+                }
             }
-        )
-        .unwrap();
+        }
     }
-    output.push_str("  ],\n  \"artifact_digest_algorithm\": ");
-    push_json_string(&mut output, ARTIFACT_DIGEST_ALGORITHM);
-    output.push_str(",\n  \"artifacts\": [\n");
-    for (index, artifact) in artifacts.iter().enumerate() {
-        output.push_str("    {\"path\": ");
-        push_json_string(&mut output, artifact.path);
-        writeln!(
-            output,
-            ", \"size\": {}, \"digest\": \"0x{:016x}\"}}{}",
-            artifact.contents.len(),
-            artifact_digest(artifact.contents),
-            if index + 1 == artifacts.len() {
-                ""
-            } else {
-                ","
-            }
-        )
-        .unwrap();
-    }
-    output.push_str("  ]\n}\n");
-    output
+    pretty_json(&CodegenManifest {
+        format: CODEGEN_MANIFEST_FORMAT,
+        compiler: Compiler {
+            name: COMPILER_NAME,
+            version: COMPILER_VERSION,
+            codegen_contract: CODEGEN_CONTRACT,
+        },
+        module,
+        identity: Identity {
+            algorithm: crate::IDENTITY_ALGORITHM,
+            schema: format!("0x{:016x}", schema_identity(schema)),
+            node: node_identity.map(|id| format!("0x{id:016x}")),
+        },
+        codec_formats,
+        bounded_fields,
+        artifact_digest_algorithm: ARTIFACT_DIGEST_ALGORITHM,
+        artifacts,
+        nodes,
+    })
 }
 
 fn artifact_digest(contents: &[u8]) -> u64 {
@@ -183,22 +264,4 @@ fn artifact_digest(contents: &[u8]) -> u64 {
         hash = hash.wrapping_mul(FNV1A_PRIME);
     }
     hash
-}
-
-pub(crate) fn push_json_string(output: &mut String, value: &str) {
-    output.push('"');
-    for character in value.chars() {
-        match character {
-            '"' => output.push_str("\\\""),
-            '\\' => output.push_str("\\\\"),
-            '\u{0008}' => output.push_str("\\b"),
-            '\u{000c}' => output.push_str("\\f"),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            '\u{0000}'..='\u{001f}' => write!(output, "\\u{:04x}", character as u32).unwrap(),
-            _ => output.push(character),
-        }
-    }
-    output.push('"');
 }

@@ -1,6 +1,8 @@
 /// A source location, using one-based line and column numbers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Span {
+    /// Index into the loaded schema's source files (zero for standalone input).
+    pub file: usize,
     pub offset: usize,
     pub length: usize,
     pub line: usize,
@@ -203,8 +205,14 @@ pub struct NodeRoute {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NodeSettingValue {
+    Integer(IntegerLiteral),
+    Identifier(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NodeDeclaration {
     pub name: Spanned<String>,
-    pub settings: Vec<(Spanned<String>, Spanned<String>)>,
+    pub settings: Vec<(Spanned<String>, Spanned<NodeSettingValue>)>,
     pub routes: Vec<NodeRoute>,
 }

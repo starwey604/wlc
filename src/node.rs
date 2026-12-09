@@ -1,118 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validated local node capabilities, separate from message wire identities.
 use crate::{
-    ast::{Cardinality, RouteKind, Schema},
+    ast::{Cardinality, NodeDeclaration, NodeSettingValue, RouteKind, Schema, Span, Spanned},
     codec_plan::{CodecPlan, CodecProfile},
     codegen::is_c_keyword,
     semantic::{MessageSymbol, ResolvedType, SemanticModel, Symbol},
 };
+use clap::ValueEnum;
 use miette::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Framing {
-    #[default]
-    Native,
-    CobsCrc16,
-    Length16,
-    Length16Crc16,
+// Each spelling is part of the schema, CLI, JSON and identity contracts.
+macro_rules! node_enum {
+    ($(#[$attr:meta])* $name:ident { $($(#[$variant_attr:meta])* $variant:ident => $word:literal),* }) => {
+        $(#[$attr])*
+        #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, ValueEnum, serde::Serialize)]
+        pub enum $name {
+            $( $(#[$variant_attr])* #[value(name = $word)] #[serde(rename = $word)] $variant, )*
+        }
+        impl $name {
+            pub fn name(self) -> &'static str { match self { $(Self::$variant => $word,)* } }
+            pub fn parse(value: &str) -> Result<Self, NodeError> {
+                Self::from_str(value, false).map_err(|_| error(format!(
+                    "invalid {} `{value}`; expected {}", stringify!($name), [$($word),*].join(", ")
+                )))
+            }
+        }
+    };
 }
+
+node_enum!(#[derive(Default)] Framing { #[default] Native => "native", CobsCrc16 => "cobs_crc16", Length16 => "length16", Length16Crc16 => "length16_crc16" });
+node_enum!(#[derive(Default)] MsgPolicy { #[default] Block => "block", Overwrite => "overwrite" });
+node_enum!(#[derive(Default)] TxPriority { #[default] Fifo => "fifo", RpcFirst => "rpc_first" });
+node_enum!(#[derive(Default)] Handlers { #[default] Static => "static", Dynamic => "dynamic" });
+node_enum!(SessionRole { Client => "client", Server => "server" });
+
 impl Framing {
-    pub fn parse(value: &str) -> Result<Self, NodeError> {
-        match value {
-            "native" => Ok(Self::Native),
-            "cobs_crc16" => Ok(Self::CobsCrc16),
-            "length16_crc16" => Ok(Self::Length16Crc16),
-            "length16" => Ok(Self::Length16),
-            _ => Err(error(
-                "framing must be native, cobs_crc16, length16, or length16_crc16",
-            )),
-        }
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Native => "native",
-            Self::CobsCrc16 => "cobs_crc16",
-            Self::Length16 => "length16",
-            Self::Length16Crc16 => "length16_crc16",
-        }
-    }
     pub fn bound(self, canonical: u64) -> u64 {
         match self {
             Self::Native => canonical,
             Self::CobsCrc16 => canonical + 4 + (canonical + 2) / 254,
             Self::Length16 => canonical + 2,
             Self::Length16Crc16 => canonical + 4,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum MsgPolicy {
-    #[default]
-    Block,
-    Overwrite,
-}
-impl MsgPolicy {
-    pub fn parse(value: &str) -> Result<Self, NodeError> {
-        match value {
-            "block" => Ok(Self::Block),
-            "overwrite" => Ok(Self::Overwrite),
-            _ => Err(error("msg_policy must be block or overwrite")),
-        }
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Block => "block",
-            Self::Overwrite => "overwrite",
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum TxPriority {
-    #[default]
-    Fifo,
-    RpcFirst,
-}
-impl TxPriority {
-    pub fn parse(value: &str) -> Result<Self, NodeError> {
-        match value {
-            "fifo" => Ok(Self::Fifo),
-            "rpc_first" => Ok(Self::RpcFirst),
-            _ => Err(error("tx_priority must be fifo or rpc_first")),
-        }
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Fifo => "fifo",
-            Self::RpcFirst => "rpc_first",
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Handlers {
-    #[default]
-    Static,
-    Dynamic,
-}
-impl Handlers {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Static => "static",
-            Self::Dynamic => "dynamic",
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SessionRole {
-    Client,
-    Server,
-}
-impl SessionRole {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Client => "client",
-            Self::Server => "server",
         }
     }
 }
@@ -248,7 +178,7 @@ impl Node {
             minimum
         };
         c.rx_unit_size = u16::try_from(rx_unit_size)
-            .map_err(|_| NodeError(format!("RX unit size {rx_unit_size} exceeds 65535 bytes")))?;
+            .map_err(|_| error(format!("RX unit size {rx_unit_size} exceeds 65535 bytes")))?;
         Ok(c)
     }
 
@@ -293,42 +223,31 @@ impl Node {
     }
 }
 #[derive(Clone, Debug, Diagnostic, Error, Eq, PartialEq)]
-#[error("node: {0}")]
+#[error("node: {message}")]
 #[diagnostic(code(wlc::node))]
-pub struct NodeError(pub String);
-fn error(s: impl Into<String>) -> NodeError {
-    NodeError(s.into())
+pub struct NodeError {
+    pub message: String,
+    pub span: Option<Span>,
+    #[label("{message}")]
+    source_span: Option<miette::SourceSpan>,
 }
-pub fn parse_rx_slots(value: &str) -> Result<u8, NodeError> {
-    match value.parse() {
-        Ok(slots @ (2 | 4 | 8)) => Ok(slots),
-        _ => Err(error("rx_slots must be 2, 4, or 8")),
+impl NodeError {
+    pub(crate) fn at(mut self, span: Span) -> Self {
+        if self.span.is_none() {
+            self.span = Some(span);
+            self.source_span = Some((span.offset, span.length).into());
+        }
+        self
     }
 }
-pub fn parse_rx_unit_align(value: &str) -> Result<u16, NodeError> {
-    match value.parse() {
-        Ok(align @ (1 | 32 | 64 | 512)) => Ok(align),
-        _ => Err(error("rx_unit_align must be 1, 32, 64, or 512")),
+pub(crate) fn error(message: impl Into<String>) -> NodeError {
+    NodeError {
+        message: message.into(),
+        span: None,
+        source_span: None,
     }
 }
-pub fn parse_tx_msg_slots(value: &str) -> Result<u8, NodeError> {
-    match value.parse() {
-        Ok(slots @ (1 | 2 | 4)) => Ok(slots),
-        _ => Err(error("tx_msg_slots must be 1, 2, or 4")),
-    }
-}
-pub fn parse_max_payload(value: &str) -> Result<u16, NodeError> {
-    match value.parse() {
-        Ok(n @ 1..=2048) => Ok(n),
-        _ => Err(error("max_payload must be in 1..=2048")),
-    }
-}
-pub fn parse_max_route_id(value: &str) -> Result<u16, NodeError> {
-    match value.parse() {
-        Ok(n @ 1..=u16::MAX) => Ok(n),
-        _ => Err(error("max_route_id must be in 1..=65535")),
-    }
-}
+
 fn validate_handler(h: &str) -> Result<(), NodeError> {
     if is_c_keyword(h)
         || !h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -339,11 +258,54 @@ fn validate_handler(h: &str) -> Result<(), NodeError> {
     }
     Ok(())
 }
-fn milliseconds(key: &str, value: &str) -> Result<u32, NodeError> {
-    value
-        .parse::<u32>()
-        .ok()
-        .filter(|n| (1..=i32::MAX as u32).contains(n))
+fn rx_slots(n: Option<u64>) -> Result<u8, NodeError> {
+    match n {
+        Some(n @ (2 | 4 | 8)) => Ok(n as u8),
+        _ => Err(error("rx_slots must be 2, 4, or 8")),
+    }
+}
+pub fn parse_rx_slots(value: &str) -> Result<u8, NodeError> {
+    rx_slots(value.parse().ok())
+}
+fn rx_unit_align(n: Option<u64>) -> Result<u16, NodeError> {
+    match n {
+        Some(n @ (1 | 32 | 64 | 512)) => Ok(n as u16),
+        _ => Err(error("rx_unit_align must be 1, 32, 64, or 512")),
+    }
+}
+pub fn parse_rx_unit_align(value: &str) -> Result<u16, NodeError> {
+    rx_unit_align(value.parse().ok())
+}
+fn tx_msg_slots(n: Option<u64>) -> Result<u8, NodeError> {
+    match n {
+        Some(n @ (1 | 2 | 4)) => Ok(n as u8),
+        _ => Err(error("tx_msg_slots must be 1, 2, or 4")),
+    }
+}
+pub fn parse_tx_msg_slots(value: &str) -> Result<u8, NodeError> {
+    tx_msg_slots(value.parse().ok())
+}
+fn max_payload(n: Option<u64>) -> Result<u16, NodeError> {
+    match n {
+        Some(n @ 1..=2048) => Ok(n as u16),
+        _ => Err(error("max_payload must be in 1..=2048")),
+    }
+}
+pub fn parse_max_payload(value: &str) -> Result<u16, NodeError> {
+    max_payload(value.parse().ok())
+}
+fn max_route_id(n: Option<u64>) -> Result<u16, NodeError> {
+    match n {
+        Some(n @ 1..=65535) => Ok(n as u16),
+        _ => Err(error("max_route_id must be in 1..=65535")),
+    }
+}
+pub fn parse_max_route_id(value: &str) -> Result<u16, NodeError> {
+    max_route_id(value.parse().ok())
+}
+fn milliseconds(key: &str, n: Option<u64>) -> Result<u32, NodeError> {
+    n.filter(|n| (1..=i32::MAX as u64).contains(n))
+        .map(|n| n as u32)
         .ok_or_else(|| error(format!("{key} must be in 1..=2147483647")))
 }
 fn codec(s: &str) -> Result<CodecProfile, NodeError> {
@@ -391,41 +353,35 @@ fn body(
     Ok(maximum)
 }
 pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, NodeError> {
-    let mut signatures = BTreeMap::<String, (String, String)>::new();
+    let mut signatures = BTreeMap::new();
     for rpc in &ast.rpcs {
         if signatures
-            .insert(
-                rpc.name.value.clone(),
-                (rpc.request.value.clone(), rpc.response.value.clone()),
-            )
+            .insert(rpc.name.value.as_str(), (&rpc.request, &rpc.response))
             .is_some()
         {
-            return Err(error(format!("duplicate RPC `{}`", rpc.name.value)));
+            return Err(error(format!("duplicate RPC `{}`", rpc.name.value)).at(rpc.name.span));
         }
     }
     for node in &ast.nodes {
         for route in &node.routes {
-            if let Some((req, resp)) = &route.signature {
-                let signature = (req.value.clone(), resp.value.clone());
-                if let Some(previous) =
-                    signatures.insert(route.name.value.clone(), signature.clone())
-                    && previous != signature
-                {
-                    return Err(error(format!(
-                        "conflicting RPC signature `{}`",
-                        route.name.value
-                    )));
-                }
+            if let Some((req, resp)) = &route.signature
+                && let Some((a, b)) = signatures.insert(&route.name.value, (req, resp))
+                && (a.value != req.value || b.value != resp.value)
+            {
+                return Err(
+                    error(format!("conflicting RPC signature `{}`", route.name.value))
+                        .at(route.name.span),
+                );
             }
         }
     }
     for (name, (req, resp)) in &signatures {
-        let req = message(model, req)?;
-        let resp = message(model, resp)?;
-        if req.id == resp.id {
-            return Err(error(format!(
-                "RPC `{name}` request and response must differ"
-            )));
+        let request = message(model, &req.value).map_err(|e| e.at(req.span))?;
+        let response = message(model, &resp.value).map_err(|e| e.at(resp.span))?;
+        if request.id == response.id {
+            return Err(
+                error(format!("RPC `{name}` request and response must differ")).at(resp.span),
+            );
         }
     }
     let mut nodes = Vec::new();
@@ -435,181 +391,197 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
         if !names.insert(name.clone()) {
             return Err(error(format!(
                 "node names collide after C normalization: `{name}`"
-            )));
+            ))
+            .at(declaration.name.span));
         }
-        let mut node = Node::new(name);
-        let mut default_codec = CodecProfile::SchemaV1;
-        let mut settings = BTreeSet::new();
-        for (key, value) in &declaration.settings {
-            if !settings.insert(&key.value) {
-                return Err(error(format!("duplicate node setting `{}`", key.value)));
-            }
-            match (key.value.as_str(), value.value.as_str()) {
-                ("framing", value) => node.framing = Framing::parse(value)?,
-                ("handlers", "static") => node.handlers = Handlers::Static,
-                ("handlers", "dynamic") => node.handlers = Handlers::Dynamic,
-                ("codec", value) => default_codec = codec(value)?,
-                ("tx_msg_slots", value) => node.tx_msg_slots = parse_tx_msg_slots(value)?,
-                ("msg_policy", value) => node.msg_policy = MsgPolicy::parse(value)?,
-                ("tx_priority", value) => node.tx_priority = TxPriority::parse(value)?,
-                ("max_payload", value) => node.max_payload = parse_max_payload(value)?,
-                ("max_route_id", value) => node.max_route_id = parse_max_route_id(value)?,
-                ("rx_slots", value) => node.rx_slots = parse_rx_slots(value)?,
-                ("rx_unit_align", value) => node.rx_unit_align = parse_rx_unit_align(value)?,
-                ("timeout_ms", value) => node.timeout_ms = milliseconds("timeout_ms", value)?,
-                ("lease_ms", value) => node.lease_ms = milliseconds("lease_ms", value)?,
-                ("session_role", value) => {
-                    node.session_role = Some(match value {
-                        "client" => SessionRole::Client,
-                        "server" => SessionRole::Server,
-                        _ => return Err(error("session_role must be client or server")),
-                    })
-                }
-                (key @ ("on_session_open" | "on_session_close"), value) => {
-                    validate_handler(value)?;
-                    if key == "on_session_open" {
-                        node.on_session_open = Some(value.into());
-                    } else {
-                        node.on_session_close = Some(value.into());
-                    }
-                }
-                _ => {
-                    return Err(error(format!(
-                        "invalid node setting {} = {}",
-                        key.value, value.value
-                    )));
-                }
-            }
-        }
-        let mut seen = BTreeSet::new();
-        let mut ordinary = BTreeSet::new();
-        let mut rpc_ids = BTreeMap::<u16, String>::new();
-        for route in &declaration.routes {
-            let handler = route.handler.as_ref().map(|h| h.value.clone());
-            if let Some(h) = &handler {
-                validate_handler(h)?;
-            }
-            if node.handlers == Handlers::Dynamic
-                && handler.is_some()
-                && matches!(route.kind, RouteKind::Recv | RouteKind::Serve)
-            {
-                return Err(error(
-                    "dynamic recv/serve handlers are supplied at init; omit = symbol",
-                ));
-            }
-            let key = (format!("{:?}", route.kind), route.name.value.clone());
-            if !seen.insert(key) {
-                return Err(error(format!(
-                    "duplicate {:?} route `{}`",
-                    route.kind, route.name.value
-                )));
-            }
-            match route.kind {
-                RouteKind::Send | RouteKind::Recv => {
-                    let m = message(model, &route.name.value)?;
-                    let c = route
-                        .codec
-                        .as_ref()
-                        .map(|v| codec(&v.value))
-                        .transpose()?
-                        .unwrap_or(default_codec);
-                    ordinary.insert(m.id);
-                    let r = MessageRoute {
-                        message_name: m.name.clone(),
-                        message_id: m.id,
-                        codec: c,
-                        handler,
-                    };
-                    if route.kind == RouteKind::Send {
-                        node.send_routes.push(r)
-                    } else {
-                        node.recv_routes.push(r)
-                    }
-                }
-                RouteKind::Call | RouteKind::Serve => {
-                    let (request, response) =
-                        signatures.get(&route.name.value).ok_or_else(|| {
-                            error(format!(
-                                "unknown RPC `{}`; declare its signature",
-                                route.name.value
-                            ))
-                        })?;
-                    let req = message(model, request)?;
-                    let resp = message(model, response)?;
-                    for id in [req.id, resp.id] {
-                        if let Some(other) = rpc_ids.insert(id, route.name.value.clone())
-                            && other != route.name.value
-                        {
-                            return Err(error(format!(
-                                "RPC `{}` shares message ID {id} with `{other}`",
-                                route.name.value
-                            )));
-                        }
-                    }
-                    let r = RpcRoute {
-                        name: route.name.value.clone(),
-                        request_name: req.name.clone(),
-                        request_id: req.id,
-                        response_name: resp.name.clone(),
-                        response_id: resp.id,
-                        handler,
-                    };
-                    if route.kind == RouteKind::Call {
-                        node.calls.push(r)
-                    } else {
-                        node.serves.push(r)
-                    }
-                }
-            }
-        }
-        if ordinary.iter().any(|id| rpc_ids.contains_key(id)) {
-            return Err(error(
-                "RPC messages cannot also be ordinary send/recv routes in the same node",
-            ));
-        }
-        let has_hooks = node.on_session_open.is_some() || node.on_session_close.is_some();
-        if node.lease_ms == 0 {
-            if node.session_role.is_some() || has_hooks {
-                return Err(error("session_role and session handlers require lease_ms"));
-            }
-        } else {
-            if has_hooks && node.handlers == Handlers::Dynamic {
-                return Err(error(format!(
-                    "dynamic session handlers are supplied in {}_handlers_t; omit = symbol",
-                    node.name
-                )));
-            }
-            let role = match (
-                node.session_role,
-                node.has_rpc_client(),
-                node.has_rpc_server(),
-            ) {
-                (Some(role), _, _) => role,
-                (None, true, false) => SessionRole::Client,
-                (None, false, true) => SessionRole::Server,
-                _ => {
-                    return Err(error(
-                        "lease_ms requires session_role = client or server when RPC direction does not uniquely determine the role",
-                    ));
-                }
-            };
-            node.session_role = Some(role);
-            if role == SessionRole::Server
-                && node.handlers == Handlers::Static
-                && node.on_session_close.is_none()
-            {
-                node.on_session_close = Some(format!("{}_on_session_close", node.name));
-            }
-        }
-        node.send_routes.sort_by_key(|r| r.message_id);
-        node.recv_routes.sort_by_key(|r| r.message_id);
-        node.calls.sort_by(|a, b| a.name.cmp(&b.name));
-        node.serves.sort_by(|a, b| a.name.cmp(&b.name));
-        node.capacities(model)?;
-        nodes.push(node);
+        nodes.push(
+            analyze_node(declaration, name, model, &signatures)
+                .map_err(|e| e.at(declaration.name.span))?,
+        );
     }
     nodes.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(nodes)
+}
+
+fn analyze_node(
+    declaration: &NodeDeclaration,
+    name: String,
+    model: &SemanticModel,
+    signatures: &BTreeMap<&str, (&Spanned<String>, &Spanned<String>)>,
+) -> Result<Node, NodeError> {
+    let mut node = Node::new(name);
+    let mut default_codec = CodecProfile::SchemaV1;
+    let mut settings = BTreeSet::new();
+    for (key, value) in &declaration.settings {
+        if !settings.insert(&key.value) {
+            return Err(error(format!("duplicate node setting `{}`", key.value)).at(key.span));
+        }
+        let key = key.value.as_str();
+        let word = || match &value.value {
+            NodeSettingValue::Identifier(word) => Ok(word.as_str()),
+            _ => Err(error(format!("{key} requires an identifier")).at(value.span)),
+        };
+        let number = match value.value {
+            NodeSettingValue::Integer(n) => n.as_u64(),
+            _ => None,
+        };
+        let at = |e: NodeError| e.at(value.span);
+        match key {
+            "framing" => node.framing = Framing::parse(word()?).map_err(at)?,
+            "handlers" => node.handlers = Handlers::parse(word()?).map_err(at)?,
+            "codec" => default_codec = codec(word()?).map_err(at)?,
+            "msg_policy" => node.msg_policy = MsgPolicy::parse(word()?).map_err(at)?,
+            "tx_priority" => node.tx_priority = TxPriority::parse(word()?).map_err(at)?,
+            "session_role" => node.session_role = Some(SessionRole::parse(word()?).map_err(at)?),
+            "tx_msg_slots" => node.tx_msg_slots = tx_msg_slots(number).map_err(at)?,
+            "max_payload" => node.max_payload = max_payload(number).map_err(at)?,
+            "max_route_id" => node.max_route_id = max_route_id(number).map_err(at)?,
+            "rx_slots" => node.rx_slots = rx_slots(number).map_err(at)?,
+            "rx_unit_align" => node.rx_unit_align = rx_unit_align(number).map_err(at)?,
+            "timeout_ms" => node.timeout_ms = milliseconds(key, number).map_err(at)?,
+            "lease_ms" => node.lease_ms = milliseconds(key, number).map_err(at)?,
+            "on_session_open" | "on_session_close" => {
+                let handler = word()?;
+                validate_handler(handler).map_err(at)?;
+                if key == "on_session_open" {
+                    node.on_session_open = Some(handler.into());
+                } else {
+                    node.on_session_close = Some(handler.into());
+                }
+            }
+            _ => return Err(error(format!("invalid node setting {key}")).at(value.span)),
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut ordinary = BTreeSet::new();
+    let mut rpc_ids = BTreeMap::<u16, String>::new();
+    for route in &declaration.routes {
+        let handler = route.handler.as_ref().map(|h| h.value.clone());
+        if let Some(h) = &route.handler {
+            validate_handler(&h.value).map_err(|e| e.at(h.span))?;
+        }
+        if node.handlers == Handlers::Dynamic
+            && handler.is_some()
+            && matches!(route.kind, RouteKind::Recv | RouteKind::Serve)
+        {
+            return Err(
+                error("dynamic recv/serve handlers are supplied at init; omit = symbol")
+                    .at(route.name.span),
+            );
+        }
+        let key = (format!("{:?}", route.kind), route.name.value.clone());
+        if !seen.insert(key) {
+            return Err(error(format!(
+                "duplicate {:?} route `{}`",
+                route.kind, route.name.value
+            ))
+            .at(route.name.span));
+        }
+        match route.kind {
+            RouteKind::Send | RouteKind::Recv => {
+                let m = message(model, &route.name.value).map_err(|e| e.at(route.name.span))?;
+                let c = route
+                    .codec
+                    .as_ref()
+                    .map(|v| codec(&v.value).map_err(|e| e.at(v.span)))
+                    .transpose()?
+                    .unwrap_or(default_codec);
+                ordinary.insert(m.id);
+                let r = MessageRoute {
+                    message_name: m.name.clone(),
+                    message_id: m.id,
+                    codec: c,
+                    handler,
+                };
+                if route.kind == RouteKind::Send {
+                    node.send_routes.push(r)
+                } else {
+                    node.recv_routes.push(r)
+                }
+            }
+            RouteKind::Call | RouteKind::Serve => {
+                let (request, response) =
+                    signatures.get(route.name.value.as_str()).ok_or_else(|| {
+                        error(format!(
+                            "unknown RPC `{}`; declare its signature",
+                            route.name.value
+                        ))
+                        .at(route.name.span)
+                    })?;
+                let req = message(model, &request.value)?;
+                let resp = message(model, &response.value)?;
+                for id in [req.id, resp.id] {
+                    if let Some(other) = rpc_ids.insert(id, route.name.value.clone())
+                        && other != route.name.value
+                    {
+                        return Err(error(format!(
+                            "RPC `{}` shares message ID {id} with `{other}`",
+                            route.name.value
+                        ))
+                        .at(route.name.span));
+                    }
+                }
+                let r = RpcRoute {
+                    name: route.name.value.clone(),
+                    request_name: req.name.clone(),
+                    request_id: req.id,
+                    response_name: resp.name.clone(),
+                    response_id: resp.id,
+                    handler,
+                };
+                if route.kind == RouteKind::Call {
+                    node.calls.push(r)
+                } else {
+                    node.serves.push(r)
+                }
+            }
+        }
+    }
+    if ordinary.iter().any(|id| rpc_ids.contains_key(id)) {
+        return Err(error(
+            "RPC messages cannot also be ordinary send/recv routes in the same node",
+        ));
+    }
+    let has_hooks = node.on_session_open.is_some() || node.on_session_close.is_some();
+    if node.lease_ms == 0 {
+        if node.session_role.is_some() || has_hooks {
+            return Err(error("session_role and session handlers require lease_ms"));
+        }
+    } else {
+        if has_hooks && node.handlers == Handlers::Dynamic {
+            return Err(error(format!(
+                "dynamic session handlers are supplied in {}_handlers_t; omit = symbol",
+                node.name
+            )));
+        }
+        let role = match (
+            node.session_role,
+            node.has_rpc_client(),
+            node.has_rpc_server(),
+        ) {
+            (Some(role), _, _) => role,
+            (None, true, false) => SessionRole::Client,
+            (None, false, true) => SessionRole::Server,
+            _ => {
+                return Err(error(
+                    "lease_ms requires session_role = client or server when RPC direction does not uniquely determine the role",
+                ));
+            }
+        };
+        node.session_role = Some(role);
+        if role == SessionRole::Server
+            && node.handlers == Handlers::Static
+            && node.on_session_close.is_none()
+        {
+            node.on_session_close = Some(format!("{}_on_session_close", node.name));
+        }
+    }
+    node.send_routes.sort_by_key(|r| r.message_id);
+    node.recv_routes.sort_by_key(|r| r.message_id);
+    node.calls.sort_by(|a, b| a.name.cmp(&b.name));
+    node.serves.sort_by(|a, b| a.name.cmp(&b.name));
+    node.capacities(model)?;
+    Ok(node)
 }
 
 pub fn select_nodes(nodes: &[Node], name: Option<&str>, all: bool) -> Result<Vec<Node>, NodeError> {
@@ -660,12 +632,14 @@ pub fn sdk_node(
             let mut node = Node::new("client");
             let mut used = BTreeSet::new();
             for rpc in &ast.rpcs {
-                let req = message(model, &rpc.request.value)?;
-                let resp = message(model, &rpc.response.value)?;
+                let req = message(model, &rpc.request.value).map_err(|e| e.at(rpc.request.span))?;
+                let resp =
+                    message(model, &rpc.response.value).map_err(|e| e.at(rpc.response.span))?;
                 if !used.insert(req.id) || !used.insert(resp.id) {
-                    return Err(error(
-                        "synthesized SDK client has conflicting RPC message IDs",
-                    ));
+                    return Err(
+                        error("synthesized SDK client has conflicting RPC message IDs")
+                            .at(rpc.name.span),
+                    );
                 }
                 node.calls.push(RpcRoute {
                     name: rpc.name.value.clone(),

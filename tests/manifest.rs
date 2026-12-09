@@ -87,28 +87,59 @@ message Metadata = 7 {
     );
     let manifest = generate_codegen_manifest("metadata", &schema, None, &[]);
 
-    assert!(manifest.contains(
-        r#"{"message": "Metadata", "message_id": 7, "field": "name", "field_number": 2, "kind": "string", "max_length": 31}"#
-    ));
-    assert!(manifest.contains(
-        r#"{"message": "Metadata", "message_id": 7, "field": "chunks", "field_number": 3, "kind": "bytes", "max_length": 255}"#
-    ));
-    assert!(!manifest.contains("unbounded\""));
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(
+        manifest["bounded_fields"],
+        serde_json::json!([
+            {"message": "Metadata", "message_id": 7, "field": "name", "field_number": 2, "kind": "string", "max_length": 31},
+            {"message": "Metadata", "message_id": 7, "field": "chunks", "field_number": 3, "kind": "bytes", "max_length": 255}
+        ])
+    );
 }
 
 #[test]
-fn manifest_records_managed_wire_separately_from_business_schema() {
-    let schema = schema("version 1; message Control @id(1) {}");
-    let artifact = ManifestArtifact {
-        path: "control_runtime.h",
-        contents: b"#define CONTROL_RPC_MANAGED_WIRE_FORMAT \"managed-rpc-v4-tagged-varuint32\"\n",
-    };
-    let managed = generate_codegen_manifest("control", &schema, Some(7), &[artifact]);
-    assert!(managed.contains("\"managed_rpc_wire_format\": \"managed-rpc-v4-tagged-varuint32\""));
-    assert!(managed.contains(&format!(
-        "\"schema\": \"0x{:016x}\"",
-        schema_identity(&schema)
-    )));
-    let ordinary = generate_codegen_manifest("control", &schema, None, &[]);
-    assert!(!ordinary.contains("managed_rpc_wire_format"));
+fn manifests_report_the_planned_codecs_and_selected_nodes() {
+    let ast = parse_schema(
+        "message Control @id(1) {} node remote { send Control @codec(positional_v1); }",
+    )
+    .unwrap();
+    let schema = analyze_schema(&ast).unwrap();
+    let nodes = wlc::analyze_nodes(&ast, &schema).unwrap();
+    let generated = wlc::generate_node_c(&schema, &nodes, "control").unwrap();
+    let provenance: serde_json::Value =
+        serde_json::from_str(&generated.files["control_manifest.json"]).unwrap();
+    let plan: serde_json::Value = serde_json::from_str(
+        &wlc::plan_manifest::generate_node_plan_manifest(&schema, &nodes).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        provenance["codec_formats"]["CONTROL_CODEC_FORMAT"],
+        "positional-v1"
+    );
+    assert_eq!(provenance["nodes"], plan["nodes"]);
+    assert_eq!(plan["nodes"][0]["name"], "remote");
+    assert_eq!(plan["codecs"][0]["codec"], "positional-v1");
+
+    let ordinary: serde_json::Value =
+        serde_json::from_str(&generate_codegen_manifest("control", &schema, None, &[])).unwrap();
+    assert_eq!(
+        ordinary["codec_formats"]["CONTROL_CODEC_FORMAT"],
+        "schema-v1"
+    );
+    assert!(ordinary.get("nodes").is_none());
+}
+
+#[test]
+fn standalone_provenance_does_not_require_representable_c_storage() {
+    let schema = schema(
+        "message A = 1 { bytes<65535> data = 1; }
+        message B = 2 { repeated A a<65535> = 1; }
+        message C = 3 { repeated B b<65535> = 1; }
+        message D = 4 { repeated C c<65535> = 1; }
+        message E = 5 { repeated D d<65535> = 1; }",
+    );
+    assert!(wlc::generate_c(&schema, "big").is_err());
+    let manifest: serde_json::Value =
+        serde_json::from_str(&generate_codegen_manifest("big", &schema, None, &[])).unwrap();
+    assert_eq!(manifest["codec_formats"]["E_CODEC_FORMAT"], "schema-v1");
 }

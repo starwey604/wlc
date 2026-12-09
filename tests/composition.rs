@@ -78,3 +78,91 @@ fn invalid_import_graphs_and_global_collisions_are_rejected() {
         assert!(load_schema(&root).is_err(), "accepted: {source}");
     }
 }
+
+#[test]
+fn imported_errors_label_the_original_token_and_file() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("root.wl");
+    let child = dir.path().join("child.wl");
+    fs::write(&root, "\n\nimport \"child.wl\";").unwrap();
+    for (source, token, line, col) in [
+        ("message A = 1 {\n  Missing value = 1;\n}", "Missing", 2, 3),
+        ("message A = 1 {}\nnode n {\n  rx_slots = 3;\n}", "3", 3, 14),
+        (
+            "message A = 1 {}\nnode n {\n  send Missing;\n}",
+            "Missing",
+            3,
+            8,
+        ),
+    ] {
+        fs::write(&child, source).unwrap();
+        let loaded = load_schema(&root).unwrap();
+        let (span, report) = match analyze_schema(&loaded.schema) {
+            Err(errors) => (errors.errors()[0].span, loaded.semantic_report(errors)),
+            Ok(model) => {
+                let err = wlc::analyze_nodes(&loaded.schema, &model).unwrap_err();
+                (err.span.unwrap(), loaded.node_report(err))
+            }
+        };
+        assert_eq!(loaded.sources[span.file].0, child.canonicalize().unwrap());
+        assert_eq!(
+            (span.line, span.column, span.offset, span.length),
+            (line, col, source.find(token).unwrap(), token.len())
+        );
+        assert!(format!("{report:?}").contains("child.wl"));
+    }
+}
+
+#[test]
+fn inspect_combines_previous_and_current_inputs_and_applies_selection() {
+    let dir = tempdir().unwrap();
+    let base = dir.path();
+    for (name, source) in [
+        ("shared.wl", "message A = 1 {}"),
+        ("old.wl", "import \"shared.wl\";"),
+        ("extra.wl", "message B = 2 {}"),
+        (
+            "MotorAPI.wl",
+            "version 2; import \"shared.wl\"; import \"extra.wl\"; node a {send A;} node b {recv A;}",
+        ),
+    ] {
+        fs::write(base.join(name), source).unwrap();
+    }
+    let inspect = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_wlc"))
+            .current_dir(base)
+            .args(["inspect", "MotorAPI.wl"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = inspect(&[
+        "--previous",
+        "old.wl",
+        "--all-nodes",
+        "--framing",
+        "length16_crc16",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let info: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let paths = ["MotorAPI.wl", "extra.wl", "old.wl", "shared.wl"]
+        .map(|p| base.join(p).canonicalize().unwrap());
+    assert_eq!(
+        info,
+        serde_json::json!({
+            "module":"motor_api","codegen_contract":wlc::CODEGEN_CONTRACT,
+            "node_count":2,"framings":["length16_crc16"],"dependencies":paths
+        })
+    );
+    assert!(!inspect(&[]).status.success());
+    assert!(!inspect(&["--node", "unknown"]).status.success());
+    assert!(
+        !inspect(&["--node", "a", "--previous", "MotorAPI.wl"])
+            .status
+            .success()
+    );
+}

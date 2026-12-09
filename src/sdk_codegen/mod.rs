@@ -6,7 +6,8 @@ use miette::Diagnostic;
 use thiserror::Error;
 
 use crate::{
-    ManifestArtifact, SemanticModel, generate_codegen_manifest,
+    ManifestArtifact, SemanticModel,
+    codec_plan::CodecPlan,
     node::{Framing, Handlers, Node},
     node_identity,
 };
@@ -112,10 +113,10 @@ pub fn generate_sdk(
     for call in &mut client.calls {
         call.handler = None;
     }
-    let artifacts =
-        crate::node_codegen::generate_node_c_with_pruning(schema, &[client], name, false)
-            .map_err(|e| SdkCodegenError(e.to_string()))?
-            .files;
+    let nodes = std::slice::from_ref(&client);
+    let generation = crate::node_codegen::NodeGeneration::new(schema, nodes, name)
+        .map_err(|e| SdkCodegenError(e.to_string()))?;
+    let artifacts = generation.emit(false).files;
     let mut files = artifacts
         .into_iter()
         .map(|(p, c)| (format!("generated/{p}"), c))
@@ -124,7 +125,7 @@ pub fn generate_sdk(
     python::emit(&plan, &mut files);
     package::emit(&plan, &mut files);
     files.insert("wlc-sdk-name.txt".into(), format!("{name}\n"));
-    let manifest = manifest(schema, node, name, &files);
+    let manifest = manifest(schema, node, name, &files, &generation.codecs);
     files.insert("wlc-sdk-manifest.json".into(), manifest);
     Ok(GeneratedSdk { files })
 }
@@ -134,6 +135,7 @@ fn manifest(
     node: &Node,
     name: &str,
     files: &BTreeMap<String, String>,
+    codecs: &CodecPlan<'_>,
 ) -> String {
     let artifacts = files
         .iter()
@@ -142,5 +144,12 @@ fn manifest(
             contents: contents.as_bytes(),
         })
         .collect::<Vec<_>>();
-    generate_codegen_manifest(name, schema, Some(node_identity(node)), &artifacts)
+    crate::manifest::codegen_manifest(
+        name,
+        schema,
+        Some(node_identity(node)),
+        &artifacts,
+        codecs,
+        None,
+    )
 }

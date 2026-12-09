@@ -36,12 +36,34 @@
     "SCALARS_CODEC_FORMAT": "schema-v1"
   },
   "bounded_fields": [
-    {"message": "Scalars", "message_id": 101, "field": "label", "field_number": 15, "kind": "string", "max_length": 32},
-    {"message": "Scalars", "message_id": 101, "field": "data", "field_number": 2048, "kind": "bytes", "max_length": 16}
+    {
+      "message": "Scalars",
+      "message_id": 101,
+      "field": "label",
+      "field_number": 15,
+      "kind": "string",
+      "max_length": 32
+    },
+    {
+      "message": "Scalars",
+      "message_id": 101,
+      "field": "data",
+      "field_number": 2048,
+      "kind": "bytes",
+      "max_length": 16
+    }
   ],
   "artifact_digest_algorithm": "fnv1a64-domain-bytes-v1",
   "artifacts": [
-    {"path": "business.c", "size": 179196, "digest": "0x1bb4702ef4fc226b"},
-    {"path": "business.h", "size": 22508, "digest": "0x9d060e83d1c3f3d0"}
+    {
+      "path": "business.c",
+      "size": 179196,
+      "digest": "0x1bb4702ef4fc226b"
+    },
+    {
+      "path": "business.h",
+      "size": 22508,
+      "digest": "0x9d060e83d1c3f3d0"
+    }
   ]
 }

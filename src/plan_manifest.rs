@@ -4,23 +4,44 @@ use crate::{
     SemanticModel,
     ast::Cardinality,
     codec_plan::{CodecPlan, CodecProfile, ValueEncoding},
+    manifest::{NodeManifestEntry, pretty_json},
     node::{Node, NodeError},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 pub const NODE_PLAN_FORMAT: &str = "wirelink-node-plan-v1";
+#[derive(Serialize)]
+struct NodePlan<'a> {
+    format: &'static str,
+    nodes: Vec<NodeManifestEntry<'a>>,
+    codecs: Vec<MessagePlan>,
+}
+#[derive(Serialize)]
+struct MessagePlan {
+    message_id: u16,
+    codec: &'static str,
+    max_encoded_size: Option<u64>,
+    presence_bytes: usize,
+    fields: Vec<FieldPlan>,
+}
+#[derive(Serialize)]
+struct FieldPlan {
+    id: u16,
+    cardinality: &'static str,
+    encoding: String,
+    presence_bit: Option<usize>,
+    wire_type: Option<u8>,
+    max_length: Option<u16>,
+    packed_count: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_count: Option<u16>,
+}
+
 pub fn generate_node_plan_manifest(
     schema: &SemanticModel,
     nodes: &[Node],
 ) -> Result<String, NodeError> {
-    let generated = crate::generate_node_c(schema, nodes, "plan")?;
-    let manifest = &generated.files["plan_manifest.json"];
-    let metadata = &manifest
-        [manifest.find("\"nodes\":").expect("node metadata")..manifest.rfind('}').unwrap()];
-    let mut out =
-        format!("{{\n  \"format\": \"{NODE_PLAN_FORMAT}\",\n  {metadata},\n  \"codecs\": [");
+    let generation = crate::node_codegen::NodeGeneration::new(schema, nodes, "plan")?;
     let mut groups = BTreeMap::<CodecProfile, BTreeSet<u16>>::new();
     for node in nodes {
         for r in node.send_routes.iter().chain(&node.recv_routes) {
@@ -46,33 +67,45 @@ pub fn generate_node_plan_manifest(
                 .collect(),
         );
     }
-    let mut index = 0;
+    let mut codecs = Vec::new();
     for (codec, ids) in groups {
-        let plan = CodecPlan::selected(schema, codec, ids).map_err(|e| NodeError(e.to_string()))?;
-        for (id, message) in plan.messages {
-            if index != 0 {
-                out.push(',');
-            }
-            index += 1;
-            write!(out,"\n    {{\"message_id\": {id}, \"codec\": \"{}\", \"max_encoded_size\": {}, \"presence_bytes\": {}, \"fields\": [",codec.name(),number(message.max_encoded_size),message.presence_bytes).unwrap();
-            for (i, f) in message.fields.iter().enumerate() {
-                if i != 0 {
-                    out.push(',');
-                }
-                write!(out,"{{\"id\":{},\"cardinality\":\"{}\",\"encoding\":\"{}\",\"presence_bit\":{},\"wire_type\":{},\"max_length\":{},\"packed_count\":{}",f.field.number,cardinality(f.field.cardinality),encoding(f.encoding),number(f.presence_bit.map(|n|n as u64)),number(f.wire_type.map(u64::from)),number(f.field.max_length.map(u64::from)),number(match f.field.cardinality { Cardinality::Packed(n)|Cardinality::RequiredPacked(n)=>Some(u64::from(n)),_=>None })).unwrap();
-                if let Cardinality::BoundedRepeated(n) = f.field.cardinality {
-                    write!(out, ",\"max_count\":{n}").unwrap();
-                }
-                out.push('}');
-            }
-            out.push_str("]}");
+        let plan = CodecPlan::selected(schema, codec, ids)
+            .map_err(|e| crate::node::error(e.to_string()))?;
+        for (message_id, message) in plan.messages {
+            let fields = message
+                .fields
+                .iter()
+                .map(|f| FieldPlan {
+                    id: f.field.number,
+                    cardinality: cardinality(f.field.cardinality),
+                    encoding: encoding(f.encoding),
+                    presence_bit: f.presence_bit,
+                    wire_type: f.wire_type,
+                    max_length: f.field.max_length,
+                    packed_count: match f.field.cardinality {
+                        Cardinality::Packed(n) | Cardinality::RequiredPacked(n) => Some(n),
+                        _ => None,
+                    },
+                    max_count: match f.field.cardinality {
+                        Cardinality::BoundedRepeated(n) => Some(n),
+                        _ => None,
+                    },
+                })
+                .collect();
+            codecs.push(MessagePlan {
+                message_id,
+                codec: codec.name(),
+                max_encoded_size: message.max_encoded_size,
+                presence_bytes: message.presence_bytes,
+                fields,
+            });
         }
     }
-    out.push_str("\n  ]\n}\n");
-    Ok(out)
-}
-fn number(value: Option<u64>) -> String {
-    value.map_or_else(|| "null".into(), |n| n.to_string())
+    Ok(pretty_json(&NodePlan {
+        format: NODE_PLAN_FORMAT,
+        nodes: generation.entries(),
+        codecs,
+    }))
 }
 fn encoding(value: ValueEncoding) -> String {
     match value {

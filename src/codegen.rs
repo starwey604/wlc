@@ -60,9 +60,7 @@ pub struct CodegenError(pub String);
 
 /// Generate a C11 codec with Schema-v1 defaults across all messages.
 pub fn generate_c(model: &SemanticModel, module: &str) -> Result<GeneratedC, CodegenError> {
-    let codecs = CodecPlan::new(model, CodecProfile::SchemaV1)
-        .map_err(|error| CodegenError(error.to_string()))?;
-    emit_c(model, module, &codecs, &all_directions(model))
+    generate_c_for_nodes(model, &[], module, false)
 }
 
 /// Generate codecs for selected nodes, optionally pruning unused directions.
@@ -72,6 +70,22 @@ pub fn generate_c_for_nodes(
     module: &str,
     prune_routes: bool,
 ) -> Result<GeneratedC, CodegenError> {
+    let codecs = node_codecs(model, nodes)?;
+    crate::node_codegen::check_names(model, &[]).map_err(|e| CodegenError(e.to_string()))?;
+    let c_model = plan::CModel::from_codecs(model, module, &codecs)?;
+    Ok(emit_node_codecs(
+        model,
+        nodes,
+        &c_model,
+        prune_routes,
+        &codecs,
+    ))
+}
+
+pub(crate) fn node_codecs<'a>(
+    model: &'a SemanticModel,
+    nodes: &[Node],
+) -> Result<CodecPlan<'a>, CodegenError> {
     let mut selected = HashMap::new();
     for node in nodes {
         for route in node.send_routes.iter().chain(&node.recv_routes) {
@@ -96,14 +110,23 @@ pub fn generate_c_for_nodes(
             }
         }
     }
-    let codecs = CodecPlan::with_overrides(model, CodecProfile::SchemaV1, selected)
-        .map_err(|error| CodegenError(error.to_string()))?;
+    CodecPlan::with_overrides(model, CodecProfile::SchemaV1, selected)
+        .map_err(|error| CodegenError(error.to_string()))
+}
+
+pub(crate) fn emit_node_codecs(
+    model: &SemanticModel,
+    nodes: &[Node],
+    c_model: &plan::CModel,
+    prune_routes: bool,
+    codecs: &CodecPlan<'_>,
+) -> GeneratedC {
     let directions = if prune_routes {
-        route_directions(model, nodes)
+        route_directions(model, nodes, c_model)
     } else {
         all_directions(model)
     };
-    emit_c(model, module, &codecs, &directions)
+    emit_c(model, c_model, codecs, &directions)
 }
 
 fn all_directions(model: &SemanticModel) -> HashMap<u16, MessageDirections> {
@@ -117,7 +140,11 @@ fn all_directions(model: &SemanticModel) -> HashMap<u16, MessageDirections> {
         .collect()
 }
 
-fn route_directions(model: &SemanticModel, nodes: &[Node]) -> HashMap<u16, MessageDirections> {
+fn route_directions(
+    model: &SemanticModel,
+    nodes: &[Node],
+    ordered: &plan::CModel,
+) -> HashMap<u16, MessageDirections> {
     let mut dirs: HashMap<u16, MessageDirections> = model
         .declarations
         .iter()
@@ -163,17 +190,15 @@ fn route_directions(model: &SemanticModel, nodes: &[Node]) -> HashMap<u16, Messa
     }
 
     // Propagate parent direction needs transitively down to nested child messages.
-    if let Ok(ordered) = plan::CModel::new(model, "_prop") {
-        for message in ordered.messages.iter().rev() {
-            let parent_dir = dirs.get(&message.id).copied().unwrap_or_default();
-            if parent_dir.encode || parent_dir.decode {
-                for field in &message.fields {
-                    if let ResolvedType::Message { id, .. } = field.ty
-                        && let Some(child_dir) = dirs.get_mut(&id)
-                    {
-                        child_dir.encode |= parent_dir.encode;
-                        child_dir.decode |= parent_dir.decode;
-                    }
+    for message in ordered.messages.iter().rev() {
+        let parent_dir = dirs.get(&message.id).copied().unwrap_or_default();
+        if parent_dir.encode || parent_dir.decode {
+            for field in &message.fields {
+                if let ResolvedType::Message { id, .. } = field.ty
+                    && let Some(child_dir) = dirs.get_mut(&id)
+                {
+                    child_dir.encode |= parent_dir.encode;
+                    child_dir.decode |= parent_dir.decode;
                 }
             }
         }
@@ -183,14 +208,12 @@ fn route_directions(model: &SemanticModel, nodes: &[Node]) -> HashMap<u16, Messa
 
 fn emit_c(
     schema: &SemanticModel,
-    module: &str,
+    model: &plan::CModel,
     codecs: &CodecPlan<'_>,
     directions: &HashMap<u16, MessageDirections>,
-) -> Result<GeneratedC, CodegenError> {
-    crate::node_codegen::check_names(schema, &[]).map_err(|e| CodegenError(e.to_string()))?;
-    let model = plan::CModel::new(schema, module)?;
-    let module = model.module;
-    let messages = model.messages;
+) -> GeneratedC {
+    let module = &model.module;
+    let messages = &model.messages;
 
     let mut uses_float32 = false;
     let mut uses_float64 = false;
@@ -203,7 +226,7 @@ fn emit_c(
         }
     }
 
-    let guard = format!("WIRELINK_GENERATED_{}_H", upper_snake(&module));
+    let guard = format!("WIRELINK_GENERATED_{}_H", upper_snake(module));
     let mut header = format!(
         "/* SPDX-License-Identifier: Apache-2.0 */\n#ifndef {guard}\n#define {guard}\n\n#if !defined(__cplusplus)\n#include <stdbool.h>\n#endif\n#include <stddef.h>\n#include <stdint.h>\n#include <wirelink/codec.h>\n"
     );
@@ -241,7 +264,7 @@ fn emit_c(
         }
     }
 
-    for message in &messages {
+    for message in messages {
         let name = type_name(&message.name);
         header.push_str(&format!("typedef struct {name} {name}_t;\n"));
     }
@@ -249,11 +272,11 @@ fn emit_c(
         header.push('\n');
     }
 
-    for message in &messages {
+    for message in messages {
         header::emit_message_definition(&mut header, message);
     }
 
-    for message in &messages {
+    for message in messages {
         let name = type_name(&message.name);
         let macro_name = upper_snake(&message.name);
         let plan = &codecs.messages[&message.id];
@@ -287,7 +310,7 @@ fn emit_c(
     header.push_str("#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
 
     let symbols = Symbols::public();
-    let source = emit_source(&module, &messages, codecs, directions, &symbols);
+    let source = emit_source(module, messages, codecs, directions, &symbols);
 
-    Ok(GeneratedC { header, source })
+    GeneratedC { header, source }
 }

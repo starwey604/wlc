@@ -775,3 +775,23 @@ proptest! {
         analyze_schema(&schema).expect("all i64 defaults must fit int64");
     }
 }
+
+#[test]
+fn lexer_keeps_byte_offsets_and_unicode_columns_for_bad_escapes() {
+    let source = "// 雪\r\nimport \"é\\x\";";
+    let error = parse_schema(source).unwrap_err();
+    assert_eq!(error.message, "unsupported escape `\\x`");
+    assert_eq!(
+        (error.span.file, error.span.line, error.span.column),
+        (0, 2, 11)
+    );
+    assert_eq!(error.span.offset, source.find('x').unwrap());
+    for (source, expected) in [
+        ("version -;", "expected digits after `-`"),
+        ("import \"bad", "unterminated string literal"),
+        ("import \"bad\\", "unterminated escape sequence"),
+        ("import \"bad\n", "string literals cannot contain a newline"),
+    ] {
+        assert_eq!(parse_schema(source).unwrap_err().message, expected);
+    }
+}

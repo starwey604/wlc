@@ -20,6 +20,15 @@ pub(crate) struct CModel<'a> {
 
 impl<'a> CModel<'a> {
     pub fn new(model: &'a SemanticModel, module: &str) -> Result<Self, CodegenError> {
+        let codecs = CodecPlan::new(model, CodecProfile::SchemaV1)
+            .map_err(|e| CodegenError(e.to_string()))?;
+        Self::from_codecs(model, module, &codecs)
+    }
+    pub(crate) fn from_codecs(
+        model: &'a SemanticModel,
+        module: &str,
+        codecs: &CodecPlan<'_>,
+    ) -> Result<Self, CodegenError> {
         let module = names::c_identifier(module);
         if module.is_empty() {
             return Err(CodegenError(
@@ -27,11 +36,10 @@ impl<'a> CModel<'a> {
             ));
         }
         let messages = names::ordered_messages(model)?;
-        let maxima = CodecPlan::new(model, CodecProfile::SchemaV1)
-            .map_err(|error| CodegenError(error.to_string()))?
+        let maxima = codecs
             .messages
-            .into_iter()
-            .map(|(id, plan)| (id, plan.max_encoded_size))
+            .iter()
+            .map(|(&id, plan)| (id, plan.max_encoded_size))
             .collect();
         names::validate_names(model, &maxima)?;
         Ok(Self {

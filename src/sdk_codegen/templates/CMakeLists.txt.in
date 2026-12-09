@@ -30,7 +30,7 @@ target_include_directories(@NAME@_client PUBLIC
   PRIVATE generated)
 target_link_libraries(@NAME@_client PUBLIC @LIBRARIES@ PRIVATE Wirelink::platform)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
-  "{\n  \"format\": \"wirelink-sdk-build-v3\",\n  \"namespace\": \"@NAME@\",\n  \"endpoint_contract\": 1\n}\n")
+  [=[@BUILD_INFO@]=])
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
   DESTINATION ${CMAKE_INSTALL_DATADIR}/@NAME@ COMPONENT development)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

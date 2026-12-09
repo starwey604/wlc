@@ -6,7 +6,8 @@ use thiserror::Error;
 use crate::{
     ast::{
         Cardinality, Declaration, Enum, EnumValue, Field, IntegerLiteral, Literal, Message,
-        NodeDeclaration, NodeRoute, RouteKind, RpcDeclaration, Schema, Span, Spanned,
+        NodeDeclaration, NodeRoute, NodeSettingValue, RouteKind, RpcDeclaration, Schema, Span,
+        Spanned,
     },
     lexer::{LexError, Token, TokenKind, tokenize},
 };
@@ -28,7 +29,7 @@ impl From<LexError> for ParseError {
 }
 
 impl ParseError {
-    fn new(span: Span, message: impl Into<String>) -> Self {
+    pub(crate) fn new(span: Span, message: impl Into<String>) -> Self {
         Self {
             source_span: (span.offset, span.length).into(),
             span,
@@ -39,7 +40,62 @@ impl ParseError {
 
 /// Parses and validates a Wirelink schema source file.
 pub fn parse_schema(source: &str) -> Result<Schema, ParseError> {
-    Parser::new(tokenize(source)?).parse_schema()
+    parse_file(source, 0)
+}
+
+pub(crate) fn parse_file(source: &str, file: usize) -> Result<Schema, ParseError> {
+    Parser::new(tokenize(source, file)?).parse_schema()
+}
+
+#[derive(Default)]
+pub(crate) struct DeclarationNamespace {
+    names: HashSet<String>,
+    ids: HashSet<u16>,
+    reserved: HashSet<u16>,
+}
+impl DeclarationNamespace {
+    pub(crate) fn reserve(&mut self, reserved: &Spanned<u16>) -> Result<(), ParseError> {
+        if !self.reserved.insert(reserved.value) {
+            return Err(ParseError::new(
+                reserved.span,
+                format!("duplicate reserved declaration ID {}", reserved.value),
+            ));
+        }
+        if self.ids.contains(&reserved.value) {
+            return Err(ParseError::new(
+                reserved.span,
+                format!(
+                    "declaration ID {} is both active and reserved",
+                    reserved.value
+                ),
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn declare(&mut self, declaration: &Declaration) -> Result<(), ParseError> {
+        if !self.names.insert(declaration.name().value.clone()) {
+            return Err(ParseError::new(
+                declaration.name().span,
+                format!("duplicate declaration `{}`", declaration.name().value),
+            ));
+        }
+        if !self.ids.insert(declaration.id().value) {
+            return Err(ParseError::new(
+                declaration.id().span,
+                format!("duplicate declaration id {}", declaration.id().value),
+            ));
+        }
+        if self.reserved.contains(&declaration.id().value) {
+            return Err(ParseError::new(
+                declaration.id().span,
+                format!(
+                    "declaration ID {} is both active and reserved",
+                    declaration.id().value
+                ),
+            ));
+        }
+        Ok(())
+    }
 }
 
 struct Parser {
@@ -73,10 +129,8 @@ impl Parser {
         let mut rpcs = Vec::new();
         let mut nodes = Vec::new();
         let mut imports = Vec::new();
-        let mut names = HashSet::new();
-        let mut ids = HashSet::new();
+        let mut namespace = DeclarationNamespace::default();
         let mut reserved_ids = Vec::new();
-        let mut reserved_id_values = HashSet::new();
         while !matches!(self.current().kind, TokenKind::End) {
             if self.word("rpc") {
                 self.advance();
@@ -117,21 +171,7 @@ impl Parser {
             }
             if matches!(self.current().kind, TokenKind::Reserved) {
                 let reserved = self.parse_reservation("declaration ID")?;
-                if !reserved_id_values.insert(reserved.value) {
-                    return Err(self.error(
-                        reserved.span,
-                        format!("duplicate reserved declaration ID {}", reserved.value),
-                    ));
-                }
-                if ids.contains(&reserved.value) {
-                    return Err(self.error(
-                        reserved.span,
-                        format!(
-                            "declaration ID {} is both active and reserved",
-                            reserved.value
-                        ),
-                    ));
-                }
+                namespace.reserve(&reserved)?;
                 reserved_ids.push(reserved);
                 continue;
             }
@@ -144,27 +184,7 @@ impl Parser {
                     );
                 }
             };
-            if !names.insert(declaration.name().value.clone()) {
-                return Err(self.error(
-                    declaration.name().span,
-                    format!("duplicate declaration `{}`", declaration.name().value),
-                ));
-            }
-            if !ids.insert(declaration.id().value) {
-                return Err(self.error(
-                    declaration.id().span,
-                    format!("duplicate declaration id {}", declaration.id().value),
-                ));
-            }
-            if reserved_id_values.contains(&declaration.id().value) {
-                return Err(self.error(
-                    declaration.id().span,
-                    format!(
-                        "declaration ID {} is both active and reserved",
-                        declaration.id().value
-                    ),
-                ));
-            }
+            namespace.declare(&declaration)?;
             declarations.push(declaration);
         }
 
@@ -257,28 +277,16 @@ impl Parser {
                 });
             } else {
                 self.expect_symbol(TokenKind::Equal, "`=` after node setting")?;
-                let value = if matches!(
-                    key.value.as_str(),
-                    "timeout_ms"
-                        | "lease_ms"
-                        | "rx_slots"
-                        | "tx_msg_slots"
-                        | "max_payload"
-                        | "max_route_id"
-                ) {
-                    let value = self.positive_u32(&key.value)?;
-                    Spanned {
-                        value: value.value.to_string(),
-                        span: value.span,
-                    }
-                } else if key.value == "rx_unit_align" {
-                    let value = self.integer("an integer for rx_unit_align (1, 32, 64, or 512)")?;
-                    Spanned {
-                        value: value.value.to_string(),
-                        span: value.span,
-                    }
-                } else {
-                    self.identifier("node setting value")?
+                let token = self.current().clone();
+                let value = match token.kind {
+                    TokenKind::Number(number) => NodeSettingValue::Integer(number),
+                    TokenKind::Identifier(word) => NodeSettingValue::Identifier(word),
+                    _ => return Err(self.error_current("expected node setting value")),
+                };
+                self.advance();
+                let value = Spanned {
+                    value,
+                    span: token.span,
                 };
                 settings.push((key, value));
             }

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Use `wlc inspect schema.wl --all-nodes` to get the module, codegen contract,
+  transitive inputs, selected node count and framings as JSON without generating C.
+  It accepts the same selection, override and compatibility flags as `compile`.
+- Diagnostics now label the original imported file. Manifests and node plans use
+  pretty-printed JSON; the generated C and wire identities are unchanged.
+
 ## 0.0.99
 
 - SDK binding API 4 generates UDP, serial or USB bulk clients with ordinary

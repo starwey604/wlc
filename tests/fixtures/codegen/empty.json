@@ -14,12 +14,23 @@
   "codec_formats": {
     "EMPTY_CODEC_FORMAT": "schema-v1"
   },
-  "bounded_fields": [
-  ],
+  "bounded_fields": [],
   "artifact_digest_algorithm": "fnv1a64-domain-bytes-v1",
   "artifacts": [
-    {"path": "business.c", "size": 3516, "digest": "0xe98896fe570e97ce"},
-    {"path": "business.h", "size": 2100, "digest": "0x52e8263923975a48"},
-    {"path": "business_manifest.json", "size": 884, "digest": "0x6f9ff0beff5983de"}
+    {
+      "path": "business.c",
+      "size": 3516,
+      "digest": "0xe98896fe570e97ce"
+    },
+    {
+      "path": "business.h",
+      "size": 2100,
+      "digest": "0x52e8263923975a48"
+    },
+    {
+      "path": "business_manifest.json",
+      "size": 1045,
+      "digest": "0x0395395673ec27d0"
+    }
   ]
 }

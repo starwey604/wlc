@@ -1,42 +1,87 @@
 // SPDX-License-Identifier: Apache-2.0
 //! File-relative, static schema composition. There is one global ID/type namespace.
-use crate::{ast::Schema, lexer::tokenize, parse_schema};
-use miette::{IntoDiagnostic, NamedSource, Result, WrapErr};
+use crate::{
+    NodeError, ParseError, SemanticErrors,
+    ast::{Schema, Span, Spanned},
+    parser::{DeclarationNamespace, parse_file},
+};
+use miette::{IntoDiagnostic, NamedSource, Report, Result, WrapErr};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
+type Sources = Vec<(PathBuf, Arc<String>)>;
 pub struct LoadedSchema {
     pub schema: Schema,
-    /// Flattened diagnostic source; file labels and original line breaks are retained.
-    pub source: String,
-    /// Canonical transitive inputs, including the root, for build dependency tracking.
+    /// Original text and canonical path, indexed by Span::file.
+    pub sources: Sources,
+    /// Canonical transitive inputs in path order, including the root.
     pub dependencies: Vec<PathBuf>,
 }
 
-/// Imports are relative to their containing file. Shared imports are included once;
-/// cycles, missing files and duplicate declarations/reservations are errors.
-/// The root's version is the composed contract revision; imported revisions remain
-/// independently maintained. Paths and traversal order do not enter wire identities.
+fn named_source(sources: &Sources, span: Span) -> NamedSource<Arc<String>> {
+    let (path, text) = &sources[span.file];
+    NamedSource::new(path.display().to_string(), text.clone())
+}
+
+impl LoadedSchema {
+    pub fn semantic_report(&self, mut errors: SemanticErrors) -> Report {
+        for e in &mut errors.errors {
+            e.source_file = Some(named_source(&self.sources, e.span));
+        }
+        Report::new(errors)
+    }
+
+    pub fn node_report(&self, error: NodeError) -> Report {
+        let span = error.span;
+        let report = Report::new(error);
+        match span {
+            Some(span) => report.with_source_code(named_source(&self.sources, span)),
+            None => report,
+        }
+    }
+}
+
+/// Parse each canonical input once. Path order determines composition, not traversal order.
 pub fn load_schema(path: &Path) -> Result<LoadedSchema> {
     let mut files = BTreeMap::new();
-    let version = visit(path, &mut Vec::new(), &mut files)?;
+    let mut sources = Vec::new();
+    let version = visit(path, &mut Vec::new(), &mut files, &mut sources)?;
     let dependencies = files.keys().cloned().collect();
-    let mut source = format!("version {version};\n");
-    for (path, (_, body)) in files {
-        source.push_str(&format!("// source: {}\n", path.display()));
-        source.push_str(&body);
-        source.push('\n');
+    let mut schema = Schema {
+        version,
+        imports: vec![],
+        declarations: vec![],
+        reserved_ids: vec![],
+        rpcs: vec![],
+        nodes: vec![],
+    };
+    let report = |error: ParseError| {
+        let source = named_source(&sources, error.span);
+        Report::new(error).with_source_code(source)
+    };
+    let mut namespace = DeclarationNamespace::default();
+    let composed = files.len() > 1;
+    for mut file in files.into_values() {
+        if composed {
+            for r in &file.reserved_ids {
+                namespace.reserve(r).map_err(&report)?;
+            }
+            for d in &file.declarations {
+                namespace.declare(d).map_err(&report)?;
+            }
+        }
+        schema.declarations.append(&mut file.declarations);
+        schema.reserved_ids.append(&mut file.reserved_ids);
+        schema.nodes.append(&mut file.nodes);
+        schema.rpcs.append(&mut file.rpcs);
     }
-    let schema = parse_schema(&source).map_err(|error| {
-        miette::Report::new(error)
-            .with_source_code(NamedSource::new(path.display().to_string(), source.clone()))
-    })?;
     Ok(LoadedSchema {
         schema,
-        source,
+        sources,
         dependencies,
     })
 }
@@ -44,8 +89,9 @@ pub fn load_schema(path: &Path) -> Result<LoadedSchema> {
 fn visit(
     path: &Path,
     active: &mut Vec<PathBuf>,
-    files: &mut BTreeMap<PathBuf, (u32, String)>,
-) -> Result<u32> {
+    files: &mut BTreeMap<PathBuf, Schema>,
+    sources: &mut Sources,
+) -> Result<Spanned<u32>> {
     let path = path
         .canonicalize()
         .into_diagnostic()
@@ -61,8 +107,8 @@ fn visit(
             path.display()
         ));
     }
-    if let Some((version, _)) = files.get(&path) {
-        return Ok(*version);
+    if let Some(schema) = files.get(&path) {
+        return Ok(schema.version.clone());
     }
     if active.len() >= 64 {
         return Err(miette::miette!(
@@ -73,44 +119,19 @@ fn visit(
     let source = fs::read_to_string(&path)
         .into_diagnostic()
         .wrap_err_with(|| format!("cannot read schema {}", path.display()))?;
-    let schema = parse_schema(&source).map_err(|error| {
-        miette::Report::new(error)
-            .with_source_code(NamedSource::new(path.display().to_string(), source.clone()))
+    let file = sources.len();
+    sources.push((path.clone(), Arc::new(source)));
+    let schema = parse_file(&sources[file].1, file).map_err(|e| {
+        let source = named_source(sources, e.span);
+        Report::new(e).with_source_code(source)
     })?;
     active.push(path.clone());
-    let mut ranges = Vec::new();
-    // Parsing already validated `version N;`; blanks preserve diagnostic lines.
-    let tokens = tokenize(&source).expect("parsed schema tokenizes");
-    if matches!(tokens[0].kind, crate::lexer::TokenKind::Version) {
-        ranges.push(0..tokens[2].span.offset + tokens[2].span.length);
-    }
     for import in &schema.imports {
-        visit(
-            &path
-                .parent()
-                .expect("canonical file has parent")
-                .join(&import.value),
-            active,
-            files,
-        )
-        .wrap_err_with(|| format!("imported from {}:{}", path.display(), import.span.line))?;
-        ranges.push(import.span.offset..import.span.offset + import.span.length);
+        visit(&path.with_file_name(&import.value), active, files, sources)
+            .wrap_err_with(|| format!("imported from {}:{}", path.display(), import.span.line))?;
     }
     active.pop();
-    let mut body = source.into_bytes();
-    for range in ranges {
-        for byte in &mut body[range] {
-            if *byte != b'\n' && *byte != b'\r' {
-                *byte = b' ';
-            }
-        }
-    }
-    files.insert(
-        path,
-        (
-            schema.version.value,
-            String::from_utf8(body).expect("blanked UTF-8 source"),
-        ),
-    );
-    Ok(schema.version.value)
+    let version = schema.version.clone();
+    files.insert(path, schema);
+    Ok(version)
 }

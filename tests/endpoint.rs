@@ -261,18 +261,15 @@ fn compile_and_plan_use_overrides_on_selected_nodes() {
     let source = fs::read_to_string(dir.path().join("demo.c")).unwrap();
     assert!(source.contains(".rx_unit_size = FIRST_RX_UNIT_SIZE"));
     let plan = run("plan", &["--all-nodes"]);
-    for field in [
-        r#""framing":"native""#,
-        r#""rx_slots":8"#,
-        r#""rx_unit_align":64"#,
-        r#""rx_unit_size":128"#,
-        r#""tx_msg_slots":4"#,
-        r#""msg_policy":"overwrite""#,
-        r#""tx_priority":"rpc_first""#,
-        r#""max_payload":60"#,
-        r#""max_route_id":1"#,
-    ] {
-        assert_eq!(plan.matches(field).count(), 2, "{plan}");
+    let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    let nodes = plan["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    let expected = serde_json::json!({"framing":"native", "rx_slots":8, "rx_unit_align":64, "rx_unit_size":128,
+        "tx_msg_slots":4, "msg_policy":"overwrite", "tx_priority":"rpc_first", "max_payload":60, "max_route_id":1});
+    for node in nodes {
+        for (field, value) in expected.as_object().unwrap() {
+            assert_eq!(&node[field], value, "{field}");
+        }
     }
     for (flag, value) in [
         ("--framing", "serial"),
@@ -411,9 +408,9 @@ fn selected_stream_connectors_run_static_rpc_and_abort_half_frames() {
                 &format!("node demo {{ framing = {framing}; rx_unit_align = 64;")
             )
         ));
-        assert!(
-            generated.files["demo_manifest.json"].contains(&format!("\"framing\":\"{framing}\""))
-        );
+        let manifest: serde_json::Value =
+            serde_json::from_str(&generated.files["demo_manifest.json"]).unwrap();
+        assert_eq!(manifest["nodes"][0]["framing"], framing);
         assert!(
             generated.files["demo.c"].contains(&format!("wl_packet_stream_{connector}_submit"))
         );

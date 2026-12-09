@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use clap::Parser;
-use miette::{IntoDiagnostic, NamedSource, Result};
+use miette::{IntoDiagnostic, Result};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -25,7 +26,7 @@ struct Selection {
     #[arg(long)]
     all_nodes: bool,
     /// Override framing on each selected node.
-    #[arg(long, value_parser = Framing::parse, value_name = "native|cobs_crc16|length16|length16_crc16")]
+    #[arg(long, value_enum)]
     framing: Option<Framing>,
     /// Override the number of RX slots.
     #[arg(long, value_parser = parse_rx_slots, value_name = "2|4|8")]
@@ -35,9 +36,9 @@ struct Selection {
     rx_unit_align: Option<u16>,
     #[arg(long, value_parser = parse_tx_msg_slots)]
     tx_msg_slots: Option<u8>,
-    #[arg(long, value_parser = MsgPolicy::parse)]
+    #[arg(long, value_enum)]
     msg_policy: Option<MsgPolicy>,
-    #[arg(long, value_parser = TxPriority::parse)]
+    #[arg(long, value_enum)]
     tx_priority: Option<TxPriority>,
     #[arg(long, value_parser = parse_max_payload)]
     max_payload: Option<u16>,
@@ -65,6 +66,14 @@ enum Command {
         schema: PathBuf,
         #[arg(long)]
         out_dir: PathBuf,
+        #[arg(long)]
+        previous: Option<PathBuf>,
+        #[command(flatten)]
+        selection: Selection,
+    },
+    /// Inspect validated code generation inputs and link requirements without writing files.
+    Inspect {
+        schema: PathBuf,
         #[arg(long)]
         previous: Option<PathBuf>,
         #[command(flatten)]
@@ -109,20 +118,35 @@ enum Command {
         schema: PathBuf,
     },
 }
-fn load(path: &Path) -> Result<(wlc::ast::Schema, wlc::SemanticModel)> {
+fn load(path: &Path) -> Result<(wlc::LoadedSchema, wlc::SemanticModel)> {
     let loaded = wlc::load_schema(path)?;
-    let model = wlc::analyze_schema(&loaded.schema).map_err(|e| {
-        miette::Report::new(e)
-            .with_source_code(NamedSource::new(path.display().to_string(), loaded.source))
-    })?;
-    Ok((loaded.schema, model))
+    let model = wlc::analyze_schema(&loaded.schema).map_err(|e| loaded.semantic_report(e))?;
+    Ok((loaded, model))
 }
-fn previous(path: Option<PathBuf>, model: &wlc::SemanticModel) -> Result<()> {
+fn analyze_nodes(loaded: &wlc::LoadedSchema, model: &wlc::SemanticModel) -> Result<Vec<Node>> {
+    wlc::analyze_nodes(&loaded.schema, model).map_err(|e| loaded.node_report(e))
+}
+fn previous(
+    path: Option<PathBuf>,
+    current: &wlc::LoadedSchema,
+    model: &wlc::SemanticModel,
+) -> Result<Vec<PathBuf>> {
     if let Some(path) = path {
-        let (_, old) = load(&path)?;
-        wlc::check_compatibility(&old, model).map_err(miette::Report::new)?;
+        let (loaded, old) = load(&path)?;
+        wlc::check_compatibility(&old, model).map_err(|e| current.semantic_report(e))?;
+        Ok(loaded.dependencies)
+    } else {
+        Ok(Vec::new())
     }
-    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct Inspection {
+    codegen_contract: u16,
+    module: String,
+    dependencies: BTreeSet<PathBuf>,
+    node_count: usize,
+    framings: BTreeSet<Framing>,
 }
 fn stem(path: &Path) -> String {
     wlc::codegen::c_module_name(
@@ -163,15 +187,16 @@ fn main() -> Result<()> {
             schema,
             previous: old,
         } => {
-            let (ast, model) = load(&schema)?;
-            previous(old, &model)?;
-            let nodes = wlc::analyze_nodes(&ast, &model).map_err(miette::Report::new)?;
+            let (loaded, model) = load(&schema)?;
+            previous(old, &loaded, &model)?;
+            let nodes = analyze_nodes(&loaded, &model)?;
+            let module = stem(&schema);
             if nodes.is_empty() {
-                wlc::generate_c(&model, &stem(&schema)).map_err(miette::Report::new)?;
+                wlc::node_codegen::validate_selection(&model, &[], &module)?;
             }
             for node in &nodes {
-                wlc::generate_node_c(&model, std::slice::from_ref(node), &stem(&schema))
-                    .map_err(miette::Report::new)?;
+                wlc::node_codegen::validate_selection(&model, std::slice::from_ref(node), &module)
+                    .map_err(|e| loaded.node_report(e))?;
             }
             println!(
                 "validated {} (version {}, {} node(s))",
@@ -180,19 +205,44 @@ fn main() -> Result<()> {
                 nodes.len()
             );
         }
+        Command::Inspect {
+            schema,
+            previous: old,
+            selection,
+        } => {
+            let (loaded, model) = load(&schema)?;
+            let previous_inputs = previous(old, &loaded, &model)?;
+            let all = analyze_nodes(&loaded, &model)?;
+            let nodes = selection.select(&all)?;
+            let module = stem(&schema);
+            wlc::node_codegen::validate_selection(&model, &nodes, &module)
+                .map_err(|e| loaded.node_report(e))?;
+            let info = Inspection {
+                codegen_contract: wlc::CODEGEN_CONTRACT,
+                module,
+                dependencies: loaded
+                    .dependencies
+                    .into_iter()
+                    .chain(previous_inputs)
+                    .collect(),
+                node_count: nodes.len(),
+                framings: nodes.iter().map(|n| n.framing).collect(),
+            };
+            println!("{}", serde_json::to_string(&info).into_diagnostic()?);
+        }
         Command::Compile {
             schema,
             out_dir,
             previous: old,
             selection,
         } => {
-            let (ast, model) = load(&schema)?;
-            previous(old, &model)?;
-            let all = wlc::analyze_nodes(&ast, &model).map_err(miette::Report::new)?;
+            let (loaded, model) = load(&schema)?;
+            previous(old, &loaded, &model)?;
+            let all = analyze_nodes(&loaded, &model)?;
             let nodes = selection.select(&all)?;
             let module = stem(&schema);
             let generated =
-                wlc::generate_node_c(&model, &nodes, &module).map_err(miette::Report::new)?;
+                wlc::generate_node_c(&model, &nodes, &module).map_err(|e| loaded.node_report(e))?;
             for suffix in [
                 "_runtime.c",
                 "_endpoint.h",
@@ -215,8 +265,8 @@ fn main() -> Result<()> {
             println!("generated current C contract in {}", out_dir.display());
         }
         Command::Identity { schema } => {
-            let (ast, model) = load(&schema)?;
-            let nodes = wlc::analyze_nodes(&ast, &model).map_err(miette::Report::new)?;
+            let (loaded, model) = load(&schema)?;
+            let nodes = analyze_nodes(&loaded, &model)?;
             println!(
                 "identity algorithm: {}\nschema identity: 0x{:016x}",
                 wlc::IDENTITY_ALGORITHM,
@@ -231,13 +281,13 @@ fn main() -> Result<()> {
             }
         }
         Command::Plan { schema, selection } => {
-            let (ast, model) = load(&schema)?;
-            let all = wlc::analyze_nodes(&ast, &model).map_err(miette::Report::new)?;
+            let (loaded, model) = load(&schema)?;
+            let all = analyze_nodes(&loaded, &model)?;
             let nodes = selection.select(&all)?;
             print!(
                 "{}",
                 wlc::plan_manifest::generate_node_plan_manifest(&model, &nodes)
-                    .map_err(miette::Report::new)?
+                    .map_err(|e| loaded.node_report(e))?
             );
         }
         Command::Sdk {
@@ -250,11 +300,11 @@ fn main() -> Result<()> {
             previous: old,
             overwrite,
         } => {
-            let (ast, model) = load(&schema)?;
-            previous(old, &model)?;
-            let nodes = wlc::analyze_nodes(&ast, &model).map_err(miette::Report::new)?;
-            let node = wlc::node::sdk_node(&ast, &model, &nodes, node.as_deref())
-                .map_err(miette::Report::new)?;
+            let (loaded, model) = load(&schema)?;
+            previous(old, &loaded, &model)?;
+            let nodes = analyze_nodes(&loaded, &model)?;
+            let node = wlc::node::sdk_node(&loaded.schema, &model, &nodes, node.as_deref())
+                .map_err(|e| loaded.node_report(e))?;
             let generated = wlc::generate_sdk(
                 &model,
                 &node,

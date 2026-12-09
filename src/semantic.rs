@@ -122,6 +122,8 @@ pub enum FieldDefault {
 #[error("{message}")]
 #[diagnostic(code(wlc::semantic))]
 pub struct SemanticError {
+    #[source_code]
+    pub(crate) source_file: Option<miette::NamedSource<std::sync::Arc<String>>>,
     #[label("{message}")]
     source_span: SourceSpan,
     pub span: Span,
@@ -131,6 +133,7 @@ pub struct SemanticError {
 impl SemanticError {
     fn new(span: Span, message: impl Into<String>) -> Self {
         Self {
+            source_file: None,
             source_span: (span.offset, span.length).into(),
             span,
             message: message.into(),
@@ -142,7 +145,7 @@ impl SemanticError {
 #[error("schema semantic validation failed")]
 pub struct SemanticErrors {
     #[related]
-    errors: Vec<SemanticError>,
+    pub(crate) errors: Vec<SemanticError>,
 }
 
 impl SemanticErrors {

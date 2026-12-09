@@ -43,7 +43,19 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
     if !stream_guide.is_empty() {
         stream_guide.insert_str(0, "## Ordinary messages\n\n");
     }
+    #[derive(serde::Serialize)]
+    struct BuildInfo<'a> {
+        format: &'static str,
+        namespace: &'a str,
+        endpoint_contract: u16,
+    }
+    let build_info = crate::manifest::pretty_json(&BuildInfo {
+        format: "wirelink-sdk-build-v3",
+        namespace: name,
+        endpoint_contract: 1,
+    });
     let values = [
+        ("BUILD_INFO", build_info.as_str()),
         ("STREAM_GUIDE", stream_guide.as_str()),
         ("TRANSPORT", transport.name()),
         ("CLASS", transport.class()),
@@ -78,13 +90,31 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
             "README.md".to_owned(),
             include_str!("templates/README.md.in"),
         ),
-        (
-            "wlc-sdk-info.json".to_owned(),
-            "{\n  \"format\": \"wirelink-sdk-v1\",\n  \"transport\": \"@TRANSPORT@\",\n  \"binding_api\": @BINDING_API@,\n  \"namespace\": \"@NAME@\",\n  \"python_package\": \"@PY_PACKAGE@\",\n  \"distribution\": \"@DISTRIBUTION@\",\n  \"version\": \"@VERSION@\"\n}\n",
-        ),
     ] {
         files.insert(path, crate::template::render(template, &values));
     }
+    #[derive(serde::Serialize)]
+    struct SdkInfo<'a> {
+        format: &'static str,
+        transport: &'static str,
+        binding_api: u32,
+        namespace: &'a str,
+        python_package: &'a str,
+        distribution: &'a str,
+        version: &'a str,
+    }
+    files.insert(
+        "wlc-sdk-info.json".into(),
+        crate::manifest::pretty_json(&SdkInfo {
+            format: "wirelink-sdk-v1",
+            transport: transport.name(),
+            binding_api: BINDING_API_VERSION,
+            namespace: name,
+            python_package: &plan.package,
+            distribution: &distribution,
+            version: &plan.options.package_version,
+        }),
+    );
     if transport != super::SdkTransport::Udp {
         files.insert(
             "licenses/serial-usb-backend.txt".into(),

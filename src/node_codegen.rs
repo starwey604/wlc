@@ -3,7 +3,9 @@
 use crate::{
     ManifestArtifact, SemanticModel,
     ast::Cardinality,
+    codec_plan::CodecPlan,
     codegen::{c_identifier, c_type, local, type_name, upper_snake},
+    manifest::NodeManifestEntry,
     node::{Capacity, Framing, Handlers, MsgPolicy, Node, NodeError, SessionRole, TxPriority},
     semantic::{MessageSymbol, ResolvedType, Symbol},
 };
@@ -40,7 +42,7 @@ fn shortcut(m: &MessageSymbol) -> bool {
 }
 fn register(names: &mut BTreeSet<String>, name: String) -> Result<(), NodeError> {
     if !names.insert(name.clone()) {
-        return Err(NodeError(format!(
+        return Err(crate::node::error(format!(
             "generated C identifier collision `{name}`"
         )));
     }
@@ -225,6 +227,57 @@ pub(crate) fn check_names(schema: &SemanticModel, nodes: &[Node]) -> Result<(), 
     }
     Ok(())
 }
+/// The same planning and validation drives inspection, provenance and emission.
+pub(crate) struct NodeGeneration<'a> {
+    schema: &'a SemanticModel,
+    nodes: &'a [Node],
+    pub(crate) codecs: CodecPlan<'a>,
+    c_model: crate::codegen::plan::CModel<'a>,
+    capacities: Vec<Capacity>,
+}
+
+impl<'a> NodeGeneration<'a> {
+    pub(crate) fn new(
+        schema: &'a SemanticModel,
+        nodes: &'a [Node],
+        module: &str,
+    ) -> Result<Self, NodeError> {
+        check_names(schema, nodes)?;
+        let codecs = crate::codegen::node_codecs(schema, nodes)
+            .map_err(|e| crate::node::error(e.to_string()))?;
+        let c_model = crate::codegen::plan::CModel::from_codecs(schema, module, &codecs)
+            .map_err(|e| crate::node::error(e.to_string()))?;
+        let capacities = nodes
+            .iter()
+            .map(|n| n.capacities(schema))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            schema,
+            nodes,
+            codecs,
+            c_model,
+            capacities,
+        })
+    }
+
+    pub(crate) fn entries(&self) -> Vec<NodeManifestEntry<'a>> {
+        self.nodes
+            .iter()
+            .zip(&self.capacities)
+            .map(|(n, &cap)| NodeManifestEntry::new(n, cap))
+            .collect()
+    }
+}
+
+/// Validate a build selection without emitting artifacts.
+pub fn validate_selection(
+    schema: &SemanticModel,
+    nodes: &[Node],
+    module: &str,
+) -> Result<(), NodeError> {
+    NodeGeneration::new(schema, nodes, module).map(|_| ())
+}
+
 pub fn generate_node_c(
     schema: &SemanticModel,
     nodes: &[Node],
@@ -238,63 +291,63 @@ pub fn generate_node_c_with_pruning(
     module: &str,
     prune: bool,
 ) -> Result<GeneratedNodeC, NodeError> {
-    check_names(schema, nodes)?;
-    let module = c_identifier(module);
-    let mut c = if nodes.is_empty() {
-        crate::generate_c(schema, &module)
-    } else {
-        crate::generate_c_for_nodes(schema, nodes, &module, prune)
-    }
-    .map_err(|e| NodeError(e.to_string()))?;
-    let ending = "#ifdef __cplusplus\n}\n#endif\n\n#endif\n";
-    c.header = c
-        .header
-        .strip_suffix(ending)
-        .expect("codec header suffix")
-        .to_owned();
-    if !nodes.is_empty() {
-        c.header.push_str(
-            "#include <wirelink/node.h>\n#ifndef __cplusplus\n#include <stdalign.h>\n#endif\n",
+    Ok(NodeGeneration::new(schema, nodes, module)?.emit(prune))
+}
+
+impl NodeGeneration<'_> {
+    pub(crate) fn emit(&self, prune: bool) -> GeneratedNodeC {
+        let (schema, nodes, module) = (self.schema, self.nodes, &self.c_model.module);
+        let mut c = crate::codegen::emit_node_codecs(
+            schema,
+            nodes,
+            &self.c_model,
+            prune && !nodes.is_empty(),
+            &self.codecs,
         );
+        let ending = "#ifdef __cplusplus\n}\n#endif\n\n#endif\n";
+        c.header = c
+            .header
+            .strip_suffix(ending)
+            .expect("codec header suffix")
+            .to_owned();
+        if !nodes.is_empty() {
+            c.header.push_str(
+                "#include <wirelink/node.h>\n#ifndef __cplusplus\n#include <stdalign.h>\n#endif\n",
+            );
+        }
+        writeln!(c.header, "#include <wirelink/version.h>\n#if WIRELINK_CODEGEN_CONTRACT != {0}\n#error \"WLC requires generated-code contract {0}\"\n#endif", crate::CODEGEN_CONTRACT).unwrap();
+        c.source.push_str("\n#include <limits.h>\n");
+        local::emit_routes(&mut c.source, schema, nodes);
+        for (n, &cap) in nodes.iter().zip(&self.capacities) {
+            emit_node(schema, n, cap, &mut c.header, &mut c.source);
+        }
+        c.header.push_str(ending);
+        let mut files = BTreeMap::from([
+            (format!("{module}.h"), c.header),
+            (format!("{module}.c"), c.source),
+        ]);
+        let artifacts = files
+            .iter()
+            .map(|(path, c)| ManifestArtifact {
+                path,
+                contents: c.as_bytes(),
+            })
+            .collect::<Vec<_>>();
+        let manifest = crate::manifest::codegen_manifest(
+            module,
+            schema,
+            if nodes.len() == 1 {
+                Some(crate::node_identity(&nodes[0]))
+            } else {
+                None
+            },
+            &artifacts,
+            &self.codecs,
+            Some(&self.entries()),
+        );
+        files.insert(format!("{module}_manifest.json"), manifest);
+        GeneratedNodeC { files }
     }
-    writeln!(c.header, "#include <wirelink/version.h>\n#if WIRELINK_CODEGEN_CONTRACT != {0}\n#error \"WLC requires generated-code contract {0}\"\n#endif", crate::CODEGEN_CONTRACT).unwrap();
-    c.source.push_str("\n#include <limits.h>\n");
-    let mut metadata = Vec::new();
-    let caps = nodes
-        .iter()
-        .map(|n| n.capacities(schema))
-        .collect::<Result<Vec<_>, _>>()?;
-    local::emit_routes(&mut c.source, schema, nodes);
-    for (n, cap) in nodes.iter().zip(caps) {
-        emit_node(schema, n, cap, &mut c.header, &mut c.source);
-        metadata.push(node_metadata(n, cap));
-    }
-    c.header.push_str(ending);
-    let mut files = BTreeMap::from([
-        (format!("{module}.h"), c.header),
-        (format!("{module}.c"), c.source),
-    ]);
-    let artifacts = files
-        .iter()
-        .map(|(path, c)| ManifestArtifact {
-            path,
-            contents: c.as_bytes(),
-        })
-        .collect::<Vec<_>>();
-    let mut manifest = crate::generate_codegen_manifest(
-        &module,
-        schema,
-        if nodes.len() == 1 {
-            Some(crate::node_identity(&nodes[0]))
-        } else {
-            None
-        },
-        &artifacts,
-    );
-    let end = manifest.rfind('}').expect("manifest object");
-    manifest.insert_str(end, &format!(",\n  \"nodes\": [{}]\n", metadata.join(",")));
-    files.insert(format!("{module}_manifest.json"), manifest);
-    Ok(GeneratedNodeC { files })
 }
 fn rx_routes(n: &Node) -> BTreeMap<u16, u8> {
     let mut routes = BTreeMap::new();
@@ -320,55 +373,6 @@ fn rx_routes(n: &Node) -> BTreeMap<u16, u8> {
     routes
 }
 
-fn node_metadata(n: &Node, c: Capacity) -> String {
-    let mut options = String::new();
-    if n.tx_msg_slots != 1 {
-        write!(options, ",\"tx_msg_slots\":{}", n.tx_msg_slots).unwrap();
-    }
-    if n.msg_policy != MsgPolicy::Block {
-        write!(options, ",\"msg_policy\":\"{}\"", n.msg_policy.name()).unwrap();
-    }
-    if n.tx_priority != TxPriority::Fifo {
-        write!(options, ",\"tx_priority\":\"{}\"", n.tx_priority.name()).unwrap();
-    }
-    if n.max_payload != 2048 {
-        write!(options, ",\"max_payload\":{}", n.max_payload).unwrap();
-    }
-    if n.max_route_id != u16::MAX {
-        write!(options, ",\"max_route_id\":{}", n.max_route_id).unwrap();
-    }
-    let align = if n.rx_unit_align > 1 {
-        format!(",\"rx_unit_align\":{}", n.rx_unit_align)
-    } else {
-        String::new()
-    };
-    let session = if n.lease_ms > 0 {
-        let role = n.session_role.expect("validated session role");
-        format!(
-            ",\"lease_ms\":{},\"session_role\":\"{}\"",
-            n.lease_ms,
-            role.name()
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "{{\"name\":\"{}\",\"framing\":\"{}\",\"handlers\":\"{}\",\"timeout_ms\":{},\"rx_slots\":{},\"rx_unit_size\":{}{align},\"request_frame_capacity\":{},\"reply_frame_capacity\":{},\"message_frame_capacity\":{},\"rx_frame_capacity\":{},\"tx_frame_capacity\":{},\"rx_wire_capacity\":{},\"tx_wire_capacity\":{}{session}{options}}}",
-        n.name,
-        n.framing.name(),
-        n.handlers.name(),
-        n.timeout_ms,
-        n.rx_slots,
-        c.rx_unit_size,
-        c.request,
-        c.reply,
-        c.message,
-        c.rx,
-        c.tx,
-        c.rx_wire,
-        c.tx_wire
-    )
-}
 fn emit_node(schema: &SemanticModel, n: &Node, c: Capacity, h: &mut String, s: &mut String) {
     let p = &n.name;
     let upper = upper_snake(p);

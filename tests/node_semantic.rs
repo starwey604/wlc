@@ -187,10 +187,10 @@ fn message_only_session_nodes_can_send_and_receive_control_frames() {
             assert!(h.contains(&format!("#define N_{name} 12U")));
         }
         assert!(h.contains("wl_endpoint_session_t session;") && c.contains(".has_tx = 1"));
-        assert!(
-            files["test_manifest.json"]
-                .contains(&format!("\"lease_ms\":25,\"session_role\":\"{role}\""))
-        );
+        let manifest: serde_json::Value =
+            serde_json::from_str(&files["test_manifest.json"]).unwrap();
+        assert_eq!(manifest["nodes"][0]["lease_ms"], 25);
+        assert_eq!(manifest["nodes"][0]["session_role"], role);
         if role == "server" {
             assert!(h.contains("void user(n_node_t *self, uint32_t peer_session);"));
             assert!(h.contains("void reason(n_node_t *self, uint32_t peer_session, wl_session_close_reason_t reason);"));
@@ -331,10 +331,12 @@ fn pure_codec_plan_keeps_field_resource_facts() {
     .unwrap();
     let model = analyze_schema(&ast).unwrap();
     let plan = wlc::plan_manifest::generate_node_plan_manifest(&model, &[]).unwrap();
-    assert!(plan.contains("\"message_id\": 1"));
-    assert!(plan.contains("\"max_length\":9"));
-    assert!(plan.contains("\"packed_count\":2"));
-    assert!(plan.contains("\"wire_type\":2"));
+    let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    let message = &plan["codecs"][0];
+    assert_eq!(message["message_id"], 1);
+    assert_eq!(message["fields"][0]["max_length"], 9);
+    assert_eq!(message["fields"][1]["packed_count"], 2);
+    assert_eq!(message["fields"][1]["wire_type"], 2);
 }
 
 #[test]
@@ -418,6 +420,9 @@ fn bounded_repeated_cardinality_is_part_of_compatibility_and_node_budgets() {
             .contains("finite encoded bound")
     );
     let manifest = wlc::plan_manifest::generate_node_plan_manifest(&bounded, &[]).unwrap();
-    assert!(manifest.contains("\"cardinality\":\"bounded_repeated\""));
-    assert!(manifest.contains("\"packed_count\":null,\"max_count\":4"));
+    let plan: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let field = &plan["codecs"][0]["fields"][0];
+    assert_eq!(field["cardinality"], "bounded_repeated");
+    assert_eq!(field.get("packed_count"), Some(&serde_json::Value::Null));
+    assert_eq!(field["max_count"], 4);
 }

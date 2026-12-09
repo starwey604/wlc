@@ -101,9 +101,13 @@ fn compile_records_bounds_and_validate_rejects_bound_changes() {
         .success();
     let manifest = fs::read_to_string(output.join("metadata_manifest.json")).unwrap();
     let header = fs::read_to_string(output.join("metadata.h")).unwrap();
-    assert!(manifest.contains("\"field\": \"name\""));
-    assert!(manifest.contains("\"kind\": \"string\", \"max_length\": 31"));
-    assert!(manifest.contains("\"kind\": \"bytes\", \"max_length\": 8"));
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let fields = &manifest["bounded_fields"];
+    assert_eq!(fields[0]["field"], "name");
+    assert_eq!(fields[0]["kind"], "string");
+    assert_eq!(fields[0]["max_length"], 31);
+    assert_eq!(fields[1]["kind"], "bytes");
+    assert_eq!(fields[1]["max_length"], 8);
     assert!(header.contains("METADATA_HAS_MAX_ENCODED_SIZE 1"));
 
     let assertion = Command::cargo_bin("wlc")
