@@ -288,14 +288,6 @@ impl<'a> Plan<'a> {
             cmake_version: version.to_owned(),
         })
     }
-
-    pub fn message(&self, id: u16) -> &MessageSymbol {
-        self.messages
-            .iter()
-            .copied()
-            .find(|m| m.id == id)
-            .expect("resolved RPC message")
-    }
 }
 
 pub(super) fn optional(field: &FieldSymbol) -> bool {

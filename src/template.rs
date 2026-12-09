@@ -1,82 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Literal substitution for compiler-owned fragments, not a template language.
-//! Values are opaque: an inserted value is never parsed or expanded again.
+//! Compiler-owned source templates. Schema values are data, never template source.
+use minijinja::{AutoEscape, Environment, UndefinedBehavior};
+use serde::Serialize;
+use std::sync::LazyLock;
 
-pub(crate) fn render(template: &str, values: &[(&str, &str)]) -> String {
-    for (index, (name, _)) in values.iter().enumerate() {
-        assert!(
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'),
-            "invalid template parameter {name:?}"
-        );
-        assert!(
-            !values[..index].iter().any(|(other, _)| other == name),
-            "duplicate template parameter {name}"
-        );
+fn environment() -> Environment<'static> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.set_auto_escape_callback(|_| AutoEscape::None);
+    env.set_trim_blocks(true);
+    env.set_lstrip_blocks(true);
+    env.set_keep_trailing_newline(true);
+    env
+}
+
+static TEMPLATES: LazyLock<Environment<'static>> = LazyLock::new(|| {
+    let mut env = environment();
+    macro_rules! register {
+        ($dir:literal; $($file:literal),+ $(,)?) => {$(
+            env.add_template($file, include_str!(concat!($dir, $file)))
+                .unwrap_or_else(|err| panic!("{err:#}"));
+        )+};
     }
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(start) = rest.find('@') {
-        out.push_str(&rest[..start]);
-        rest = &rest[start + 1..];
-        let end = rest.find('@').expect("unterminated template parameter");
-        let name = &rest[..end];
-        if name.is_empty() {
-            out.push('@'); // @@ is a literal @ in a compiler-owned template.
-        } else {
-            let (_, value) = values
-                .iter()
-                .find(|(key, _)| *key == name)
-                .unwrap_or_else(|| panic!("unbound template parameter {name}"));
-            out.push_str(value);
-        }
-        rest = &rest[end + 1..];
-    }
-    out.push_str(rest);
-    out
+    register!("codegen/"; "header.h.in");
+    register!(""; "packed_codec.c.in");
+    register!("node_codegen/"; "node.h.in", "node.c.in", "calls.c.in", "route.c.in");
+    register!("sdk_codegen/templates/";
+        "CMakeLists.txt.in", "Config.cmake.in", "README.md.in", "pyproject.toml.in",
+        "recv_queue.hpp.in", "native.hpp.in", "types.hpp.in", "values.hpp.in",
+        "client.hpp.in", "client.cpp.in", "endpoint.h.in", "endpoint.c.in",
+        "__init__.py.in", "client.py.in", "async_client.py.in", "rpc.py.in", "stream.py.in",
+        "runtime.py.in", "udp.py.in", "serial.py.in", "usb_bulk.py.in",
+        "native.pyi.in", "python.cpp.in", "error.cpp.in");
+    env
+});
+
+pub(crate) fn render(name: &str, context: &impl Serialize) -> String {
+    TEMPLATES
+        .get_template(name)
+        .and_then(|t| t.render(context))
+        .unwrap_or_else(|err| panic!("generating {name}: {err:#}"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::*;
+    #[derive(Serialize)]
+    struct Context<'a> {
+        value: &'a str,
+    }
 
     #[test]
-    fn substitutions_are_literal_and_order_independent() {
-        let values = [("A", "@B@"), ("B", "雪")];
+    fn missing_variables_fail_in_output_and_conditions() {
+        let env = environment();
+        for source in ["{{ typo }}", "{% if typo %}yes{% endif %}"] {
+            let err = env.render_str(source, Context { value: "" }).unwrap_err();
+            assert_eq!(err.kind(), minijinja::ErrorKind::UndefinedError);
+        }
+    }
+
+    #[test]
+    fn inserted_values_are_literal_source_text() {
+        let value = "{{ missing }} {% if x %} <T&> @NAME@";
         assert_eq!(
-            render("@A@ / @B@ / @@ / @A@", &values),
-            "@B@ / 雪 / @ / @B@"
+            environment()
+                .render_str("{{ value }}", Context { value })
+                .unwrap(),
+            value
         );
-        assert_eq!(
-            render("@A@ / @B@", &values),
-            render("@A@ / @B@", &[values[1], values[0]])
-        );
-        assert_eq!(render("", &values), "");
-    }
-
-    #[test]
-    #[should_panic(expected = "unbound template parameter TYPO")]
-    fn missing_parameters_fail_at_generation_time() {
-        render("@TYPO@", &[("NAME", "value")]);
-    }
-
-    #[test]
-    #[should_panic(expected = "duplicate template parameter NAME")]
-    fn duplicate_parameters_are_rejected() {
-        render("@NAME@", &[("NAME", "a"), ("NAME", "b")]);
-    }
-
-    #[test]
-    #[should_panic(expected = "invalid template parameter")]
-    fn invalid_parameter_names_are_rejected() {
-        render("literal", &[("name", "value")]);
-    }
-
-    #[test]
-    #[should_panic(expected = "unterminated template parameter")]
-    fn unterminated_parameters_are_rejected() {
-        render("@NAME", &[("NAME", "a")]);
     }
 }

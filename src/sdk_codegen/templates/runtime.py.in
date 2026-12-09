@@ -79,7 +79,7 @@ def _integer(value: int, name: str, minimum: int, maximum: int) -> None:
         raise ValueError(f"{name} must be in [{minimum}, {maximum}]")
 
 
-# @TRANSPORT_CLASS@
+{% include transport ~ ".py.in" %}
 
 class OpenIntEnum(IntEnum):
     @classmethod

@@ -1,5 +1,5 @@
-@@PACKAGE_INIT@@
+@PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
-find_dependency(Wirelink CONFIG COMPONENTS @COMPONENTS@)
-include("${CMAKE_CURRENT_LIST_DIR}/@CMAKE_PACKAGE@Targets.cmake")
-check_required_components(@CMAKE_PACKAGE@)
+find_dependency(Wirelink CONFIG COMPONENTS {{ components }})
+include("${CMAKE_CURRENT_LIST_DIR}/{{ cmake_package }}Targets.cmake")
+check_required_components({{ cmake_package }})

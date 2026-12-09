@@ -1,0 +1,31 @@
+{% for r in calls %}
+{% for extended in [false, true] %}
+static void {{ name }}_complete_{{ r.name }}{{ "_ex" if extended else "" }}(wl_endpoint_t *core, const wl_endpoint_call_t *call, wl_rpc_result_t result, const uint8_t *body, size_t length) {
+  (void)core;
+  {{ r.response }}_t response;
+  const {{ r.response }}_t *view = NULL;
+  if (result.outcome == WL_RPC_SUCCESS) {
+    if ({{ r.response }}_decode_local(body, length, &response) == WL_CODEC_OK) view = &response;
+    else result = (wl_rpc_result_t){WL_RPC_LOCAL_ERROR, WL_ERR_CORRUPT_PAYLOAD};
+  }
+  (({{ name }}_{{ r.name }}{{ "_ex" if extended else "" }}_cb_t)call->callback)({{ "call->user" if extended else "(" ~ name ~ "_node_t *)core" }}, result, view);
+}
+{% endfor %}
+static wl_err_t {{ name }}_call_{{ r.name }}_start({{ name }}_node_t *self, const {{ r.request }}_t *request, uint32_t now, uint32_t timeout, uint8_t has_now, wl_endpoint_complete_fn complete, void (*callback)(void), void *user, wl_call_handle_t *out) {
+  if (out != NULL) *out = (wl_call_handle_t){0};
+  if (self == NULL || request == NULL || callback == NULL || timeout > INT32_MAX) return WL_ERR_INVALID_ARG;
+  if (timeout == 0U) timeout = {{ timeout_ms }}U;
+  uint8_t slot; uint8_t *payload; size_t capacity;
+  wl_err_t error = wl_endpoint_call_claim(&self->node.core, &slot, &payload, &capacity);
+  if (error != WL_OK) return error;
+  size_t length = 0U;
+  if ({{ r.request }}_encode(request, payload, capacity, &length) != WL_CODEC_OK) return WL_ERR_CORRUPT_PAYLOAD;
+  return wl_endpoint_call_commit(&self->node.core, slot, {{ r.request_id }}U, {{ r.response_id }}U, length, now, timeout, has_now, complete, callback, user, out);
+}
+wl_err_t {{ name }}_call_{{ r.name }}({{ name }}_node_t *self, const {{ r.request }}_t *request{{ r.callback_param }}) {
+  return {{ name }}_call_{{ r.name }}_start(self, request, 0U, 0U, 0U, {{ name }}_complete_{{ r.name }}, (void (*)(void)){{ r.handler or "callback" }}, self, NULL);
+}
+wl_err_t {{ name }}_call_{{ r.name }}_ex({{ name }}_node_t *self, const {{ r.request }}_t *request, uint32_t now, uint32_t timeout_ms, {{ name }}_{{ r.name }}_ex_cb_t callback, void *user, wl_call_handle_t *out) {
+  return {{ name }}_call_{{ r.name }}_start(self, request, now, timeout_ms, 1U, {{ name }}_complete_{{ r.name }}_ex, (void (*)(void))callback, user, out);
+}
+{% endfor %}

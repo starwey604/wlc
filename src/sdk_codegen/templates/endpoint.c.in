@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "endpoint.h"
+#include "{{ name }}.h"
+#include <string.h>
+{% for rpc in calls %}
+static void {{ name }}_sdk_{{ rpc.c }}_done(void* context, wl_rpc_result_t result, const {{ rpc.c_response }}_t* response) {
+  {{ name }}_sdk_call_t* state = context;
+  if (result.outcome == WL_RPC_SUCCESS) {
+    if (response == NULL)
+      result = (wl_rpc_result_t){WL_RPC_LOCAL_ERROR, WL_ERR_CORRUPT_PAYLOAD};
+    else
+      memcpy(state->response, response, sizeof(*response));
+  }
+  state->notify(state->notify_context, result);
+}
+wl_err_t {{ name }}_sdk_{{ rpc.c }}_submit({{ name }}_sdk_call_t* state, uint32_t now, uint32_t timeout,
+    wl_host_rpc_notify_fn notify, void* context, wl_call_handle_t* call) {
+  {{ name }}_node_t* owner = state->endpoint;
+  state->notify = notify;
+  state->notify_context = context;
+  return {{ name }}_call_{{ rpc.c }}_ex(owner, state->request, now, timeout,
+      {{ name }}_sdk_{{ rpc.c }}_done, state, call);
+}
+{% if not loop.last or recvs %}
+
+{% endif %}
+{% endfor %}
+{% for route in recvs %}
+void {{ name }}_on_{{ route.c }}({{ name }}_node_t* self, const {{ route.c }}_t* message) {
+  {{ name }}_sdk_push_{{ route.c }}(self->node.user, message);
+}
+{% endfor %}

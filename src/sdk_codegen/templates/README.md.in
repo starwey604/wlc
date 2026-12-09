@@ -1,10 +1,10 @@
-# @CMAKE_PACKAGE@
+# {{ cmake_package }}
 
-Generated C++20 / Python 3.10+ SDK for `@NAME@`, version `@VERSION@`.
-The source API is binding revision @BINDING_API@. It supports managed,
-synchronous and asynchronous RPC and ordinary messages over `@TRANSPORT@`. Stateless nodes open local I/O immediately.
+Generated C++20 / Python 3.10+ SDK for `{{ name }}`, version `{{ version }}`.
+The source API is binding revision {{ binding_api }}. It supports managed,
+synchronous and asynchronous RPC and ordinary messages over `{{ transport }}`. Stateless nodes open local I/O immediately.
 For a node with `lease_ms`, connect waits for a peer lease. Set
-`@CLASS@(..., connect_timeout=0.5)` to limit that wait to half a second;
+`{{ class }}(..., connect_timeout=0.5)` to limit that wait to half a second;
 `None` uses the lease-based default.
 
 ## Python users
@@ -12,20 +12,20 @@ For a node with `lease_ms`, connect waits for a peer lease. Set
 Install a matching wheel provided by your SDK maintainer:
 
 ```sh
-python -m pip install /path/to/@DISTRIBUTION@-VERSION-PYTHON-ABI-PLATFORM.whl
+python -m pip install /path/to/{{ distribution }}-VERSION-PYTHON-ABI-PLATFORM.whl
 ```
 
 ```python
-from @PY_PACKAGE@ import Client, @CLASS@
+from {{ py_package }} import Client, {{ class }}
 
-with Client.connect(@EXAMPLE@) as device:
+with Client.connect({{ example }}) as device:
     # Call a schema service with device.<service>(field=value, timeout=1.0),
     # or device.<service>_request(Request(...), timeout=1.0).
     print(device.is_open)
 ```
 
 `AsyncClient` provides the same typed service methods with `await`. Create it
-inside a running event loop and use `async with AsyncClient.connect(@CLASS@(...))`
+inside a running event loop and use `async with AsyncClient.connect({{ class }}(...))`
 or `await client.close()`. Connect is synchronous; RPCs and orderly close keep the event loop available. A client belongs
 to its creating loop. Each connection has one completion-notification thread,
 independent of RPC count; its native owner never runs Python.
@@ -45,7 +45,7 @@ Use a different SDK name for each independently distributed schema package.
 
 Build and install Wirelink with the same generated-code contract. Set
 `WIRELINK_BUILD_CPP_BINDINGS=ON` and `BUILD_SHARED_LIBS=OFF` to build static
-native dependencies with position-independent code.@BUILD_NOTE@
+native dependencies with position-independent code.{{ build_note }}
 The SDK source distribution includes the generated C.
 
 ```sh
@@ -60,10 +60,10 @@ python -m build --outdir dist \
   -Ccmake.define.CMAKE_PREFIX_PATH=/absolute/path/to/wirelink-install
 ```
 
-The optional Python extension uses `@UPPER@_BUILD_PYTHON=ON` (enabled by the
+The optional Python extension uses `{{ upper }}_BUILD_PYTHON=ON` (enabled by the
 Python build frontend); native C++ builds default to OFF. `BUILD_TESTING` loads
 hand-maintained `tests/CMakeLists.txt` when present.
-`share/@NAME@/wlc-sdk-build.json`, or the package-local wheel file, records
+`share/{{ name }}/wlc-sdk-build.json`, or the package-local wheel file, records
 `wirelink-sdk-build-v3` and endpoint contract `1`.
 
 CMake checks the generated-code contract in the included node manifest against
@@ -75,11 +75,11 @@ native dependencies are included; retain them when distributing wheels.
 ## C++ users
 
 ```cmake
-find_package(@CMAKE_PACKAGE@ CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE @CMAKE_PACKAGE@::client)
+find_package({{ cmake_package }} CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE {{ cmake_package }}::client)
 ```
 
-Include `<@NAME@/client.hpp>` and use `@NAME@::Client::connect(wirelink::@CLASS@Options)`.
+Include `<{{ name }}/client.hpp>` and use `{{ name }}::Client::connect(wirelink::{{ class }}Options)`.
 Connect and RPC return `wirelink::Result<T>`. The handle is move-only; calls and
 close are safe from multiple threads. Moving/destroying a handle requires
 exclusive access to the handle; keep request objects unchanged during calls.
@@ -103,7 +103,21 @@ The installed C++ package requires the matching native Wirelink development pack
 C++ callers may pass `wirelink::TransportOptions` to bind another transport with
 the generated node's framing and RX layout.
 
-@STREAM_GUIDE@## Values and compatibility
+{% if send or recv %}
+## Ordinary messages
+
+{% if send %}
+Send an ordinary message with `send_{{ send }}`; Python also accepts an owned dataclass via `send_{{ send }}_message`.
+
+{% endif %}
+{% if recv %}
+Use `recv_{{ recv }}` to wait or `try_recv_{{ recv }}` to poll. Each receive route has its own 64-item FIFO. On overflow the oldest item is replaced. `recv_{{ recv }}_dropped()` counts lost items, including allocation failures. Buffered items remain readable after close. Once drained, a Python receive raises `ClosedError`; a receive deadline raises `RpcTimeoutError`.
+
+Use `async for item in client.iter_{{ recv }}()` to read until close, or `await client.recv_{{ recv }}(timeout=None)` to wait without a deadline.
+
+{% endif %}
+{% endif %}
+## Values and compatibility
 
 - All responses own their strings, bytes, arrays and nested messages, including
   after close. Python dataclasses are frozen and arrays normalize to tuples.

@@ -1,0 +1,111 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+// Generator-private owned conversions; never installed as a public header.
+#pragma once
+#include <{{ name }}/types.hpp>
+#include "native.hpp"
+#include <algorithm>
+#include <cstring>
+
+namespace {{ name }}::wlc_detail {
+{% macro to_c_element(f, src, dest) %}
+{% if f.kind in ["string", "bytes"] %}
+if ({{ src }}.size() > {{ f.max_length }}U) return false;
+{{ dest }}.length = {{ src }}.size();
+std::copy({{ src }}.begin(), {{ src }}.end(), {{ dest }}.data);
+{% if f.kind == "string" %}
+{{ dest }}.data[{{ dest }}.length] = '\0';
+{% endif %}
+{% elif f.kind == "message" %}
+if (!to_c({{ src }}, {{ dest }})) return false;
+{% elif f.kind == "enum" %}
+{{ dest }} = static_cast<std::int32_t>({{ src }});
+{% elif f.kind == "float" %}
+std::memcpy(&{{ dest }}, &({{ src }}), sizeof({{ dest }}));
+{% else %}
+{{ dest }} = {{ src }};
+{% endif %}
+{% endmacro %}
+{% macro from_c_element(f, src, dest) %}
+{% if f.kind in ["string", "bytes"] %}
+{{ dest }}.assign({{ src }}.data, {{ src }}.data + {{ src }}.length);
+{% elif f.kind == "message" %}
+{{ dest }} = from_c({{ src }});
+{% elif f.kind == "enum" %}
+{{ dest }} = static_cast<{{ f.scalar_cpp }}>({{ src }});
+{% elif f.kind == "float" %}
+std::memcpy(&({{ dest }}), &{{ src }}, sizeof({{ src }}));
+{% else %}
+{{ dest }} = {{ src }};
+{% endif %}
+{% endmacro %}
+{% for msg in messages %}
+inline bool to_c(const {{ msg.ty }}& input, wlc_native::{{ msg.c }}_t& output) {
+  (void)input;
+  wlc_native::{{ msg.c }}_clear(&output);
+{% for f in msg.fields %}
+{% if f.optional %}
+  output.has_{{ f.c }} = input.{{ f.name }}.has_value();
+  if (output.has_{{ f.c }}) {
+{% else %}
+  {
+{% endif %}
+{% set src = "(*input." ~ f.name ~ ")" if f.optional else "input." ~ f.name %}
+{% set dest = "output." ~ f.c %}
+{% if f.count %}
+{% if f.kind == "float" %}
+    std::memcpy(output.{{ f.c }}, {{ src }}.data(), sizeof(output.{{ f.c }}));
+{% else %}
+    std::copy({{ src }}.begin(), {{ src }}.end(), output.{{ f.c }});
+{% endif %}
+{% elif f.max_count %}
+    if ({{ src }}.size() > {{ f.max_count }}U) return false;
+    for (std::size_t i = 0; i < {{ src }}.size(); ++i) {
+{{ to_c_element(f, src ~ "[i]", dest ~ "[i]")|indent(6, true) }}
+    }
+    output.{{ f.c }}_count = {{ src }}.size();
+{% else %}
+{{ to_c_element(f, src, dest)|indent(4, true) }}
+{% endif %}
+  }
+{% endfor %}
+  return true;
+}
+
+inline {{ msg.ty }} from_c(const wlc_native::{{ msg.c }}_t& input) {
+  (void)input;
+  {{ msg.ty }} output{};
+{% for f in msg.fields %}
+{% if f.optional %}
+  if (input.has_{{ f.c }}) {
+    output.{{ f.name }}.emplace();
+{% else %}
+  {
+{% endif %}
+{% set src = "input." ~ f.c %}
+{% set dest = "(*output." ~ f.name ~ ")" if f.optional else "output." ~ f.name %}
+{% if f.count %}
+{% if f.kind == "float" %}
+    std::memcpy({{ dest }}.data(), input.{{ f.c }}, sizeof(input.{{ f.c }}));
+{% else %}
+    std::copy_n(input.{{ f.c }}, {{ f.count }}, {{ dest }}.begin());
+{% endif %}
+{% elif f.max_count %}
+    {{ dest }}.reserve({{ src }}_count);
+    for (std::size_t i = 0; i < {{ src }}_count; ++i) {
+{% if f.kind == "bool" %}
+      {{ dest }}.push_back({{ src }}[i]);
+{% else %}
+      auto& item = {{ dest }}.emplace_back();
+{{ from_c_element(f, src ~ "[i]", "item")|indent(6, true) }}
+{% endif %}
+    }
+{% else %}
+{{ from_c_element(f, src, dest)|indent(4, true) }}
+{% endif %}
+  }
+{% endfor %}
+  return output;
+}
+
+{% endfor %}
+} // namespace {{ name }}::wlc_detail

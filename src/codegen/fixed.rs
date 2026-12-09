@@ -3,14 +3,14 @@ use std::fmt::Write;
 
 use super::{
     MessageDirections, Symbols, c_type,
-    descriptor::field_descriptor_data,
     plan::{FieldKey, MessagePlan},
+    scalar::{emit_scalar_read, emit_scalar_write},
     type_name,
 };
 use crate::{
     ast::Cardinality,
     codec_plan::{CodecProfile, ValueEncoding, field_encoding},
-    semantic::{FieldDefault, FieldSymbol, ResolvedType},
+    semantic::{FieldSymbol, ResolvedType},
 };
 
 pub(super) fn supports(plan: &MessagePlan<'_>) -> bool {
@@ -131,44 +131,18 @@ pub(super) fn wrappers(
     out
 }
 
-fn emit_shape_clear(out: &mut String, plan: &MessagePlan<'_>, name: &str) {
+pub(super) fn emit_shape_clear(out: &mut String, plan: &MessagePlan<'_>, name: &str) {
     writeln!(
         out,
         "static void {name}_clear(void *value) {{\n  if (value == NULL) return;\n  {name}_t temp = {{0}};"
     )
     .unwrap();
     for (i, field) in plan.message.fields.iter().enumerate() {
-        let Some(default) = &field.default else {
-            continue;
-        };
-        let (_, signed, unsigned, _, _) = field_descriptor_data(field);
-        match default {
-            FieldDefault::Bool(b) if *b => writeln!(out, "  temp.v{i} = true;").unwrap(),
-            FieldDefault::Int8(_)
-            | FieldDefault::Int16(_)
-            | FieldDefault::Int32(_)
-            | FieldDefault::Int64(_)
-            | FieldDefault::Enum(_)
-                if signed != 0 =>
-            {
-                writeln!(out, "  temp.v{i} = ({})({signed}LL);", c_type(&field.ty)).unwrap();
-            }
-            _ if unsigned != 0 => {
-                writeln!(
-                    out,
-                    "  temp.v{i} = ({})UINT64_C({unsigned});",
-                    c_type(&field.ty)
-                )
-                .unwrap();
-            }
-            _ => {}
+        if let Some(value) = super::scalar::nonzero_default(field) {
+            writeln!(out, "  temp.v{i} = {value};").unwrap();
         }
     }
     writeln!(out, "  memcpy(value, &temp, sizeof(temp));\n}}\n").unwrap();
-}
-
-pub(super) fn emit_shape_default_clear(out: &mut String, plan: &MessagePlan<'_>, name: &str) {
-    emit_shape_clear(out, plan, name);
 }
 
 fn expected_key(key: &FieldKey) -> String {
@@ -242,45 +216,12 @@ fn schema_v1_shape_source(
                 if field.cardinality != Cardinality::Required {
                     writeln!(out, "  if (v->h{i}) {{").unwrap();
                 }
-                match field.ty {
-                    ResolvedType::Bool => writeln!(out, "    size += {}U;", klen + 1).unwrap(),
-                    ResolvedType::Uint8 | ResolvedType::Uint16 | ResolvedType::Uint32 => {
-                        writeln!(
-                            out,
-                            "    size += {klen}U + wl_codec_vsize((uint64_t)v->v{i});"
-                        )
-                        .unwrap();
-                    }
-                    ResolvedType::Uint64 => {
-                        writeln!(out, "    size += {klen}U + wl_codec_vsize(v->v{i});").unwrap();
-                    }
-                    ResolvedType::Int8
-                    | ResolvedType::Int16
-                    | ResolvedType::Int32
-                    | ResolvedType::Enum { .. } => {
-                        writeln!(
-                            out,
-                            "    size += {klen}U + wl_codec_vsize((uint64_t)wl_codec_zz32(v->v{i}));"
-                        )
-                        .unwrap();
-                    }
-                    ResolvedType::Int64 => {
-                        writeln!(
-                            out,
-                            "    size += {klen}U + wl_codec_vsize(wl_codec_zz64(v->v{i}));"
-                        )
-                        .unwrap();
-                    }
-                    ResolvedType::Fixed32 | ResolvedType::Float32 => {
-                        writeln!(out, "    size += {}U;", klen + 4).unwrap();
-                    }
-                    ResolvedType::Fixed64 | ResolvedType::Float64 => {
-                        writeln!(out, "    size += {}U;", klen + 8).unwrap();
-                    }
-                    ResolvedType::Bytes | ResolvedType::String | ResolvedType::Message { .. } => {
-                        unreachable!()
-                    }
-                }
+                let size = super::scalar::encoded_size(
+                    field_encoding(field, plan.profile),
+                    &format!("v->v{i}"),
+                    klen,
+                );
+                writeln!(out, "    size += {size};").unwrap();
                 if field.cardinality != Cardinality::Required {
                     writeln!(out, "  }}").unwrap();
                 }
@@ -428,159 +369,4 @@ fn schema_v1_shape_source(
     }
 
     out
-}
-
-pub(super) fn emit_scalar_write(
-    out: &mut String,
-    field: &FieldSymbol,
-    expr: &str,
-    indent: &str,
-    positional_fixed32_varint: bool,
-) {
-    match field.ty {
-        ResolvedType::Bool => {
-            writeln!(out, "{indent}*cursor++ = ({expr}) ? 1U : 0U;").unwrap();
-        }
-        ResolvedType::Uint8 | ResolvedType::Uint16 | ResolvedType::Uint32 => {
-            writeln!(
-                out,
-                "{indent}cursor = wl_codec_putv(cursor, (uint64_t){expr});"
-            )
-            .unwrap();
-        }
-        ResolvedType::Uint64 => {
-            writeln!(out, "{indent}cursor = wl_codec_putv(cursor, {expr});").unwrap();
-        }
-        ResolvedType::Int8
-        | ResolvedType::Int16
-        | ResolvedType::Int32
-        | ResolvedType::Enum { .. } => {
-            writeln!(
-                out,
-                "{indent}cursor = wl_codec_putv(cursor, (uint64_t)wl_codec_zz32({expr}));"
-            )
-            .unwrap();
-        }
-        ResolvedType::Int64 => {
-            writeln!(
-                out,
-                "{indent}cursor = wl_codec_putv(cursor, wl_codec_zz64({expr}));"
-            )
-            .unwrap();
-        }
-        ResolvedType::Fixed32 if positional_fixed32_varint => {
-            writeln!(
-                out,
-                "{indent}cursor = wl_codec_putv(cursor, (uint64_t){expr});"
-            )
-            .unwrap();
-        }
-        ResolvedType::Fixed32 | ResolvedType::Float32 => {
-            writeln!(
-                out,
-                "{indent}{{\n{indent}  uint32_t bits = 0U;\n{indent}  memcpy(&bits, &{expr}, 4U);\n{indent}  wl_codec_put_le32(cursor, bits);\n{indent}  cursor += 4U;\n{indent}}}"
-            )
-            .unwrap();
-        }
-        ResolvedType::Fixed64 | ResolvedType::Float64 => {
-            writeln!(
-                out,
-                "{indent}{{\n{indent}  uint64_t bits = 0U;\n{indent}  memcpy(&bits, &{expr}, 8U);\n{indent}  wl_codec_put_le64(cursor, bits);\n{indent}  cursor += 8U;\n{indent}}}"
-            )
-            .unwrap();
-        }
-        ResolvedType::Bytes | ResolvedType::String | ResolvedType::Message { .. } => unreachable!(),
-    }
-}
-
-pub(super) fn emit_scalar_read(
-    out: &mut String,
-    field: &FieldSymbol,
-    dst: &str,
-    indent: &str,
-    positional_fixed32_varint: bool,
-) {
-    match field.ty {
-        ResolvedType::Bool => {
-            let err = if positional_fixed32_varint {
-                "WL_CODEC_ERR_MALFORMED"
-            } else {
-                "WL_CODEC_ERR_INVALID_VALUE"
-            };
-            writeln!(
-                out,
-                "{indent}uint64_t w = 0U;\n{indent}wl_codec_status_t s = wl_codec_getv(&cursor, end, &w);\n{indent}if (s != WL_CODEC_OK) return s;\n{indent}if (w > 1U) return {err};\n{indent}{dst} = (w != 0U);"
-            )
-            .unwrap();
-        }
-        ResolvedType::Uint8 | ResolvedType::Uint16 | ResolvedType::Uint32 => {
-            let limit = match field.ty {
-                ResolvedType::Uint8 => "UINT8_MAX",
-                ResolvedType::Uint16 => "UINT16_MAX",
-                _ => "UINT32_MAX",
-            };
-            let ty = c_type(&field.ty);
-            writeln!(
-                out,
-                "{indent}uint64_t w = 0U;\n{indent}wl_codec_status_t s = wl_codec_getv(&cursor, end, &w);\n{indent}if (s != WL_CODEC_OK) return s;\n{indent}if (w > {limit}) return WL_CODEC_ERR_OVERFLOW;\n{indent}{dst} = ({ty})w;"
-            )
-            .unwrap();
-        }
-        ResolvedType::Fixed32 if positional_fixed32_varint => {
-            writeln!(
-                out,
-                "{indent}uint64_t w = 0U;\n{indent}wl_codec_status_t s = wl_codec_getv(&cursor, end, &w);\n{indent}if (s != WL_CODEC_OK) return s;\n{indent}if (w > UINT32_MAX) return WL_CODEC_ERR_OVERFLOW;\n{indent}{dst} = (uint32_t)w;"
-            )
-            .unwrap();
-        }
-        ResolvedType::Uint64 => {
-            writeln!(
-                out,
-                "{indent}uint64_t w = 0U;\n{indent}wl_codec_status_t s = wl_codec_getv(&cursor, end, &w);\n{indent}if (s != WL_CODEC_OK) return s;\n{indent}{dst} = w;"
-            )
-            .unwrap();
-        }
-        ResolvedType::Int8
-        | ResolvedType::Int16
-        | ResolvedType::Int32
-        | ResolvedType::Enum { .. } => {
-            let narrow = match field.ty {
-                ResolvedType::Int8 => {
-                    "if (sv < INT8_MIN || sv > INT8_MAX) return WL_CODEC_ERR_OVERFLOW;\n"
-                }
-                ResolvedType::Int16 => {
-                    "if (sv < INT16_MIN || sv > INT16_MAX) return WL_CODEC_ERR_OVERFLOW;\n"
-                }
-                _ => "",
-            };
-            let ty = c_type(&field.ty);
-            writeln!(
-                out,
-                "{indent}uint64_t w = 0U;\n{indent}wl_codec_status_t s = wl_codec_getv(&cursor, end, &w);\n{indent}if (s != WL_CODEC_OK) return s;\n{indent}if (w > UINT32_MAX) return WL_CODEC_ERR_OVERFLOW;\n{indent}const int32_t sv = wl_codec_unzz32((uint32_t)w);\n{indent}{narrow}{dst} = ({ty})sv;"
-            )
-            .unwrap();
-        }
-        ResolvedType::Int64 => {
-            writeln!(
-                out,
-                "{indent}uint64_t w = 0U;\n{indent}wl_codec_status_t s = wl_codec_getv(&cursor, end, &w);\n{indent}if (s != WL_CODEC_OK) return s;\n{indent}{dst} = wl_codec_unzz64(w);"
-            )
-            .unwrap();
-        }
-        ResolvedType::Fixed32 | ResolvedType::Float32 => {
-            writeln!(
-                out,
-                "{indent}if ((size_t)(end - cursor) < 4U) return WL_CODEC_ERR_MALFORMED;\n{indent}const uint32_t bits = wl_codec_get_le32(cursor);\n{indent}cursor += 4U;\n{indent}memcpy(&{dst}, &bits, 4U);"
-            )
-            .unwrap();
-        }
-        ResolvedType::Fixed64 | ResolvedType::Float64 => {
-            writeln!(
-                out,
-                "{indent}if ((size_t)(end - cursor) < 8U) return WL_CODEC_ERR_MALFORMED;\n{indent}const uint64_t bits = wl_codec_get_le64(cursor);\n{indent}cursor += 8U;\n{indent}memcpy(&{dst}, &bits, 8U);"
-            )
-            .unwrap();
-        }
-        ResolvedType::Bytes | ResolvedType::String | ResolvedType::Message { .. } => unreachable!(),
-    }
 }

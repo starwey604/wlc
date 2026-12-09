@@ -22,6 +22,7 @@ mod packed;
 pub(crate) mod plan;
 mod positional;
 mod positional_fixed;
+mod scalar;
 mod symbols;
 mod wire;
 
@@ -73,13 +74,11 @@ pub fn generate_c_for_nodes(
     let codecs = node_codecs(model, nodes)?;
     crate::node_codegen::check_names(model, &[]).map_err(|e| CodegenError(e.to_string()))?;
     let c_model = plan::CModel::from_codecs(model, module, &codecs)?;
-    Ok(emit_node_codecs(
-        model,
-        nodes,
-        &c_model,
-        prune_routes,
-        &codecs,
-    ))
+    let (header, source) = emit_node_codecs(model, nodes, &c_model, prune_routes, &codecs);
+    Ok(GeneratedC {
+        header: header.render(),
+        source,
+    })
 }
 
 pub(crate) fn node_codecs<'a>(
@@ -120,7 +119,7 @@ pub(crate) fn emit_node_codecs(
     c_model: &plan::CModel,
     prune_routes: bool,
     codecs: &CodecPlan<'_>,
-) -> GeneratedC {
+) -> (HeaderSections, String) {
     let directions = if prune_routes {
         route_directions(model, nodes, c_model)
     } else {
@@ -206,12 +205,28 @@ fn route_directions(
     dirs
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct HeaderSections {
+    guard: String,
+    contract: u16,
+    float32: bool,
+    float64: bool,
+    pub(crate) nodes: bool,
+    pub(crate) declarations: String,
+}
+
+impl HeaderSections {
+    pub(crate) fn render(self) -> String {
+        crate::template::render("header.h.in", &self)
+    }
+}
+
 fn emit_c(
     schema: &SemanticModel,
     model: &plan::CModel,
     codecs: &CodecPlan<'_>,
     directions: &HashMap<u16, MessageDirections>,
-) -> GeneratedC {
+) -> (HeaderSections, String) {
     let module = &model.module;
     let messages = &model.messages;
 
@@ -227,27 +242,7 @@ fn emit_c(
     }
 
     let guard = format!("WIRELINK_GENERATED_{}_H", upper_snake(module));
-    let mut header = format!(
-        "/* SPDX-License-Identifier: Apache-2.0 */\n#ifndef {guard}\n#define {guard}\n\n#if !defined(__cplusplus)\n#include <stdbool.h>\n#endif\n#include <stddef.h>\n#include <stdint.h>\n#include <wirelink/codec.h>\n"
-    );
-    if uses_float32 || uses_float64 {
-        header.push_str("#include <float.h>\n\n#if defined(__cplusplus)\n");
-        if uses_float32 {
-            header.push_str("static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128 && FLT_MIN_EXP == -125, \"WLC float32 requires IEEE-754 binary32\");\n");
-        }
-        if uses_float64 {
-            header.push_str("static_assert(sizeof(double) == 8 && FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021, \"WLC float64 requires IEEE-754 binary64\");\n");
-        }
-        header.push_str("#else\n");
-        if uses_float32 {
-            header.push_str("_Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128 && FLT_MIN_EXP == -125, \"WLC float32 requires IEEE-754 binary32\");\n");
-        }
-        if uses_float64 {
-            header.push_str("_Static_assert(sizeof(double) == 8 && FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021, \"WLC float64 requires IEEE-754 binary64\");\n");
-        }
-        header.push_str("#endif\n");
-    }
-    header.push_str("\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
+    let mut header = String::new();
 
     for symbol in &schema.declarations {
         if let Symbol::Enum(enumeration) = symbol {
@@ -307,10 +302,18 @@ fn emit_c(
         header.push('\n');
     }
 
-    header.push_str("#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
-
     let symbols = Symbols::public();
     let source = emit_source(module, messages, codecs, directions, &symbols);
 
-    GeneratedC { header, source }
+    (
+        HeaderSections {
+            guard,
+            contract: crate::CODEGEN_CONTRACT,
+            nodes: false,
+            float32: uses_float32,
+            float64: uses_float64,
+            declarations: header,
+        },
+        source,
+    )
 }

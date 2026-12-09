@@ -9,15 +9,18 @@ class AsyncClient(_runtime.AsyncConnection):
 
     def __init__(self, native_client: _native.Client) -> None:
         if not isinstance(native_client, _native.Client):
-            raise TypeError("create an AsyncClient using AsyncClient.connect(@CLASS@(...))")
+            raise TypeError("create an AsyncClient using AsyncClient.connect({{ class }}(...))")
         super().__init__(native_client)
+{% if recvs %}
+        native_client.attach_recv_signal(self._signal)
+{% endif %}
 
     @_builtins.classmethod
-    def connect(cls, transport: @CLASS@) -> AsyncClient:
+    def connect(cls, transport: {{ class }}) -> AsyncClient:
         _runtime.asyncio.get_running_loop()
-        if not isinstance(transport, @CLASS@):
-            raise TypeError("transport must be @CLASS@")
-        native, error = _native.connect(@ARGS@, transport._connect_timeout_ms)
+        if not isinstance(transport, {{ class }}):
+            raise TypeError("transport must be {{ class }}")
+        native, error = _native.connect({{ args }}, transport._connect_timeout_ms)
         if error is not None:
             _runtime._raise(error)
         assert native is not None

@@ -1,0 +1,109 @@
+typedef struct {{ name }}_node {{ name }}_node_t;
+#define {{ upper }}_REQUEST_FRAME_MAX {{ capacity.request }}U
+#define {{ upper }}_REPLY_FRAME_MAX {{ capacity.reply }}U
+#define {{ upper }}_MESSAGE_FRAME_MAX {{ capacity.message }}U
+#define {{ upper }}_RX_FRAME_MAX {{ capacity.rx }}U
+#define {{ upper }}_TX_FRAME_MAX {{ capacity.tx }}U
+#define {{ upper }}_RX_WIRE_MAX {{ capacity.rx_wire }}U
+#define {{ upper }}_TX_WIRE_MAX {{ capacity.tx_wire }}U
+#define {{ upper }}_RX_UNIT_SIZE {{ capacity.rx_unit_size }}U
+{% if tx %}
+/* Accept and drain the whole frame, or reject it without consuming bytes. */
+typedef wl_err_t (*{{ name }}_tx_write_fn)({{ name }}_node_t *self, const uint8_t *data, size_t length);
+{% endif %}
+{% if dynamic %}
+typedef struct {
+{% if lease_ms %}
+  wl_session_open_fn on_session_open;
+  wl_session_close_fn on_session_close;
+{% else %}
+{% if not serves and not recvs %}
+  uint8_t _empty;
+{% endif %}
+{% endif %}
+{% for r in serves %}
+  int32_t (*on_{{ r.name }})(void *, const {{ r.request }}_t *, {{ r.response }}_t *);
+{% endfor %}
+{% for r in recvs %}
+  void (*on_{{ r.name }})(void *, const {{ r.name }}_t *);
+{% endfor %}
+} {{ name }}_handlers_t;
+{% endif %}
+struct {{ name }}_node {
+  wl_node_t node;
+{% if lease_ms %}
+  wl_endpoint_session_t session;
+{% endif %}
+{% if dynamic %}
+  {{ name }}_handlers_t handlers;
+{% endif %}
+{% if serves %}
+  union {
+{% for r in serves %}
+    {{ r.response }}_t {{ r.name }};
+{% endfor %}
+  } reply;
+  alignas(WL_NODE_BUFFER_ALIGN) uint8_t replies[WL_ENDPOINT_REPLIES][{{ reply_stride }}];
+{% endif %}
+{% if calls %}
+  alignas(WL_NODE_BUFFER_ALIGN) uint8_t requests[WL_ENDPOINT_CALLS][{{ request_stride }}];
+{% endif %}
+{% if multi_message %}
+  alignas(WL_NODE_BUFFER_ALIGN) uint8_t message[{{ tx_msg_slots }}U][{{ message_stride }}];
+{% else %}
+{% if sends %}
+  alignas(WL_NODE_BUFFER_ALIGN) uint8_t message[{{ capacity.message }}];
+{% endif %}
+{% endif %}
+  alignas(WL_NODE_BUFFER_ALIGN) uint8_t rx[{{ rx_slots }}U][{{ upper }}_RX_UNIT_SIZE];
+{% if tx %}
+  {{ name }}_tx_write_fn tx_write;
+{% endif %}
+{% if stream %}
+  wl_packet_stream_t stream;
+  uint8_t tx_wire[{{ capacity.tx_wire }}];
+{% endif %}
+};
+/* Explicit instance IDs must be nonzero. Rebind only after close completes. */
+{% for b in binds %}
+wl_err_t {{ name }}_bind{{ b.suffix }}({{ name }}_node_t *self{{ b.params }}{{ handler_params }});
+{% endfor %}
+{% if lease_ms and not dynamic %}
+{% if on_open %}
+void {{ on_open }}({{ name }}_node_t *self, uint32_t peer_session);
+{% endif %}
+{% if on_close %}
+void {{ on_close }}({{ name }}_node_t *self, uint32_t peer_session, wl_session_close_reason_t reason);
+{% endif %}
+{% endif %}
+{% if not dynamic %}
+{% for r in recvs %}
+void {{ r.handler }}({{ name }}_node_t *self, const {{ r.name }}_t *message);
+{% endfor %}
+{% for r in serves %}
+int32_t {{ r.handler }}({{ name }}_node_t *self, const {{ r.request }}_t *request, {{ r.response }}_t *response);
+{% endfor %}
+{% endif %}
+{% for r in sends %}
+wl_err_t {{ name }}_send_{{ r.name }}({{ name }}_node_t *self, const {{ r.name }}_t *message);
+{% if r.shortcut %}
+static inline wl_err_t {{ name }}_send_{{ r.name }}_val({{ name }}_node_t *self{% for f in r.shortcut %}, {{ f.ty }} arg{{ loop.index0 }}{% endfor %}) {
+  {{ r.name }}_t value;
+{% for f in r.shortcut %}
+  value.{{ f.name }} = arg{{ loop.index0 }};
+{% endfor %}
+  return {{ name }}_send_{{ r.name }}(self, &value);
+}
+{% endif %}
+{% endfor %}
+{% for r in calls %}
+typedef void (*{{ name }}_{{ r.name }}_cb_t)({{ name }}_node_t *, wl_rpc_result_t, const {{ r.response }}_t *);
+typedef void (*{{ name }}_{{ r.name }}_ex_cb_t)(void *, wl_rpc_result_t, const {{ r.response }}_t *);
+{% if r.handler %}
+void {{ r.handler }}({{ name }}_node_t *self, wl_rpc_result_t result, const {{ r.response }}_t *response);
+{% endif %}
+/* Simplified calls start their timeout on the next step(now). */
+wl_err_t {{ name }}_call_{{ r.name }}({{ name }}_node_t *self, const {{ r.request }}_t *request{{ r.callback_param }});
+wl_err_t {{ name }}_call_{{ r.name }}_ex({{ name }}_node_t *self, const {{ r.request }}_t *request, uint32_t now, uint32_t timeout_ms, {{ name }}_{{ r.name }}_ex_cb_t callback, void *user, wl_call_handle_t *out);
+{% endfor %}
+

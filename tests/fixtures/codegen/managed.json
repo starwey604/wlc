@@ -59,18 +59,18 @@
   "artifacts": [
     {
       "path": "business.c",
-      "size": 31353,
-      "digest": "0x528626ceaad94b36"
+      "size": 31303,
+      "digest": "0x56c990a680e07ac2"
     },
     {
       "path": "business.h",
-      "size": 9229,
-      "digest": "0xf07aac43b57eeb14"
+      "size": 9230,
+      "digest": "0x01dc73f6f961d4f0"
     },
     {
       "path": "business_manifest.json",
       "size": 2030,
-      "digest": "0x5724f7f6b9c35f2b"
+      "digest": "0xb532a7478d3c49d4"
     }
   ]
 }

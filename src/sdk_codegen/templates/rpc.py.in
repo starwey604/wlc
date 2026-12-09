@@ -1,0 +1,26 @@
+{% set prefix = "async " if asynchronous else "" %}
+{% set wait = "await " if asynchronous else "" %}
+{% for rpc in calls %}
+{% set fields = messages[rpc.request_index].fields %}
+
+    {{ prefix }}def {{ rpc.name }}(self, *, {% for f in fields %}{{ f.name }}: {{ f.python.ty }}{{ f.python.constructor_default }}, {% endfor %}timeout: float = 1.0) -> {{ rpc.response }}:
+        return {{ wait }}self.{{ rpc.name }}_request({{ rpc.request }}(
+{% for f in fields %}
+            {{ f.name }}={{ f.name }},
+{% endfor %}
+        ), timeout=timeout)
+
+    {{ prefix }}def {{ rpc.name }}_request(self, request: {{ rpc.request }}, *, timeout: float = 1.0) -> {{ rpc.response }}:
+        if not isinstance(request, {{ rpc.request }}):
+            raise TypeError("request must be {{ rpc.request }}")
+{% if asynchronous %}
+        return await self._invoke(self._client.{{ rpc.name }}_async, request._to_native(),
+                                  {{ rpc.response }}._from_native, _runtime.timeout_ms(timeout))
+{% else %}
+        value, error = self._client.{{ rpc.name }}(request._to_native(), _runtime.timeout_ms(timeout))
+        if error is not None:
+            _runtime._raise(error)
+        assert value is not None
+        return {{ rpc.response }}._from_native(value)
+{% endif %}
+{% endfor %}

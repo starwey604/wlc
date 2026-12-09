@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.21)
-project(@CMAKE_PACKAGE@ VERSION @CMAKE_VERSION@ LANGUAGES C CXX)
+project({{ cmake_package }} VERSION {{ cmake_version }} LANGUAGES C CXX)
 include(CTest)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
-find_package(Wirelink CONFIG REQUIRED COMPONENTS @COMPONENTS@)
+find_package(Wirelink CONFIG REQUIRED COMPONENTS {{ components }})
 foreach(dependency cpp_host platform)
   if(NOT TARGET Wirelink::${dependency})
     message(FATAL_ERROR "Install Wirelink with CPP_BINDINGS and PLATFORM enabled")
@@ -14,67 +14,67 @@ endforeach()
 # Checked-in C artifacts make the source distribution independent of a WLC
 # checkout/compiler. Check the generated-code contract before
 # compiling any generated C.
-set(WIRELINK_WLC_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/generated/@NAME@_manifest.json")
+set(WIRELINK_WLC_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/generated/{{ name }}_manifest.json")
 set(WIRELINK_WLC_EXPECTED_CONTRACT "${WIRELINK_WLC_CODEGEN_CONTRACT}")
 include("${Wirelink_DIR}/WirelinkWlcVerifyManifest.cmake")
 
-add_library(@NAME@_client STATIC src/client.cpp src/endpoint.c generated/@NAME@.c)
-add_library(@CMAKE_PACKAGE@::client ALIAS @NAME@_client)
-set_target_properties(@NAME@_client PROPERTIES EXPORT_NAME client
+add_library({{ name }}_client STATIC src/client.cpp src/endpoint.c generated/{{ name }}.c)
+add_library({{ cmake_package }}::client ALIAS {{ name }}_client)
+set_target_properties({{ name }}_client PROPERTIES EXPORT_NAME client
   POSITION_INDEPENDENT_CODE ON C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO
   CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-target_compile_features(@NAME@_client PUBLIC cxx_std_20)
-target_include_directories(@NAME@_client PUBLIC
+target_compile_features({{ name }}_client PUBLIC cxx_std_20)
+target_include_directories({{ name }}_client PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
   PRIVATE generated)
-target_link_libraries(@NAME@_client PUBLIC @LIBRARIES@ PRIVATE Wirelink::platform)
+target_link_libraries({{ name }}_client PUBLIC {{ libraries }} PRIVATE Wirelink::platform)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
-  [=[@BUILD_INFO@]=])
+  [=[{{ build_info }}]=])
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
-  DESTINATION ${CMAKE_INSTALL_DATADIR}/@NAME@ COMPONENT development)
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/{{ name }} COMPONENT development)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(@NAME@_client PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options({{ name }}_client PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-install(TARGETS @NAME@_client EXPORT @CMAKE_PACKAGE@Targets
+install(TARGETS {{ name }}_client EXPORT {{ cmake_package }}Targets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT development)
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT development)
-install(EXPORT @CMAKE_PACKAGE@Targets NAMESPACE @CMAKE_PACKAGE@::
-  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/@CMAKE_PACKAGE@ COMPONENT development)
-configure_package_config_file(cmake/@CMAKE_PACKAGE@Config.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/@CMAKE_PACKAGE@Config.cmake"
-  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/@CMAKE_PACKAGE@)
-write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/@CMAKE_PACKAGE@ConfigVersion.cmake"
+install(EXPORT {{ cmake_package }}Targets NAMESPACE {{ cmake_package }}::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/{{ cmake_package }} COMPONENT development)
+configure_package_config_file(cmake/{{ cmake_package }}Config.cmake.in
+  "${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}Config.cmake"
+  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/{{ cmake_package }})
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}ConfigVersion.cmake"
   VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/@CMAKE_PACKAGE@Config.cmake"
-  "${CMAKE_CURRENT_BINARY_DIR}/@CMAKE_PACKAGE@ConfigVersion.cmake"
-  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/@CMAKE_PACKAGE@ COMPONENT development)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}Config.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}ConfigVersion.cmake"
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/{{ cmake_package }} COMPONENT development)
 
-option(@UPPER@_BUILD_PYTHON "Build the @NAME@ Python extension" OFF)
-if(@UPPER@_BUILD_PYTHON)
+option({{ upper }}_BUILD_PYTHON "Build the {{ name }} Python extension" OFF)
+if({{ upper }}_BUILD_PYTHON)
   find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
   execute_process(COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
     OUTPUT_VARIABLE _nanobind_dir OUTPUT_STRIP_TRAILING_WHITESPACE
     COMMAND_ERROR_IS_FATAL ANY)
   find_package(nanobind 3 CONFIG REQUIRED PATHS "${_nanobind_dir}")
-  foreach(dependency endpoint host udp platform cpp_host@STATIC_DEPS@)
+  foreach(dependency endpoint host udp platform cpp_host{{ static_deps }})
     get_target_property(_type Wirelink::${dependency} TYPE)
     if(NOT _type STREQUAL "STATIC_LIBRARY")
       message(FATAL_ERROR "The self-contained SDK wheel requires static Wirelink::${dependency}")
     endif()
   endforeach()
-  nanobind_add_module(@NAME@_native NB_STATIC NB_DOMAIN @PY_PACKAGE@ src/python.cpp)
-  set_target_properties(@NAME@_native PROPERTIES OUTPUT_NAME _native)
-  target_link_libraries(@NAME@_native PRIVATE @CMAKE_PACKAGE@::client)
+  nanobind_add_module({{ name }}_native NB_STATIC NB_DOMAIN {{ py_package }} src/python.cpp)
+  set_target_properties({{ name }}_native PROPERTIES OUTPUT_NAME _native)
+  target_link_libraries({{ name }}_native PRIVATE {{ cmake_package }}::client)
   if(UNIX AND NOT APPLE)
     # Do not expose static Wirelink/WLC symbols to other independently built SDKs.
-    target_link_options(@NAME@_native PRIVATE "LINKER:--exclude-libs,ALL")
+    target_link_options({{ name }}_native PRIVATE "LINKER:--exclude-libs,ALL")
   endif()
-  install(TARGETS @NAME@_native LIBRARY DESTINATION @PY_PACKAGE@ COMPONENT python
-    RUNTIME DESTINATION @PY_PACKAGE@ COMPONENT python)
+  install(TARGETS {{ name }}_native LIBRARY DESTINATION {{ py_package }} COMPONENT python
+    RUNTIME DESTINATION {{ py_package }} COMPONENT python)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
-    DESTINATION @PY_PACKAGE@ COMPONENT python)
+    DESTINATION {{ py_package }} COMPONENT python)
 endif()
 
 if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")

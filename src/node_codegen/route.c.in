@@ -1,0 +1,45 @@
+static wl_err_t {{ name }}_route(wl_endpoint_t *core, const wl_wire_frame_t *frame) {
+  {{ name }}_node_t *self = ({{ name }}_node_t *)core;
+  (void)self;
+  switch (frame->message_id) {
+{% for r in calls %}
+  case {{ r.response_id }}U: return wl_endpoint_response(core, frame);
+{% endfor %}
+{% for r in serves %}
+  case {{ r.request_id }}U: {
+    if (frame->kind != WL_WIRE_RPC_REQ) return WL_ERR_CORRUPT_PAYLOAD;
+{% if dynamic %}
+    if (self->handlers.on_{{ r.name }} == NULL) return WL_ERR_NOT_SUPPORTED;
+{% endif %}
+    wl_rpc_metadata_t metadata;
+    wl_err_t error = wl_wire_rpc_read(frame->kind, frame->payload, frame->length, &metadata);
+    if (error != WL_OK) return error;
+    uint8_t slot; uint8_t *payload; size_t capacity;
+    error = wl_endpoint_reply_claim(core, {{ r.response_id }}U, &metadata, &slot, &payload, &capacity);
+    if (error != WL_OK) return error;
+    {{ r.request }}_t request;
+    if ({{ r.request }}_decode_local(metadata.body, metadata.length, &request) != WL_CODEC_OK) {
+      wl_endpoint_reply_abort(core, slot); return WL_ERR_CORRUPT_PAYLOAD;
+    }
+    {{ r.response }}_clear(&self->reply.{{ r.name }});
+    int32_t status = {{ r.handler }}({{ handler_user }}, &request, &self->reply.{{ r.name }});
+    if (status != 0) return wl_endpoint_reply_error(core, slot, status);
+    size_t length = 0U;
+    if ({{ r.response }}_encode(&self->reply.{{ r.name }}, payload, capacity, &length) != WL_CODEC_OK) {
+      wl_endpoint_reply_abort(core, slot); return WL_ERR_CORRUPT_PAYLOAD;
+    }
+    return wl_endpoint_reply_commit(core, slot, length);
+  }
+{% endfor %}
+{% for r in recvs %}
+  case {{ r.id }}U: {
+    if (frame->kind != WL_WIRE_MSG) return WL_ERR_CORRUPT_PAYLOAD;
+    {{ r.name }}_t message;
+    if ({{ r.decode }}(frame->payload, frame->length, &message) != WL_CODEC_OK) return WL_ERR_CORRUPT_PAYLOAD;
+    {{ "if (" ~ r.handler ~ " != NULL) " if dynamic else "" }}{{ r.handler }}({{ handler_user }}, &message);
+    return WL_OK;
+  }
+{% endfor %}
+  default: return WL_ERR_NOT_SUPPORTED;
+  }
+}

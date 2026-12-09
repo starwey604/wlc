@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef {{ guard }}
+#define {{ guard }}
+
+#if !defined(__cplusplus)
+#include <stdbool.h>
+#endif
+#include <stddef.h>
+#include <stdint.h>
+{% if float32 or float64 %}
+#include <float.h>
+{% endif %}
+#include <wirelink/codec.h>
+{% if nodes %}
+#include <wirelink/node.h>
+#ifndef __cplusplus
+#include <stdalign.h>
+#endif
+{% endif %}
+#include <wirelink/version.h>
+
+#if WIRELINK_CODEGEN_CONTRACT != {{ contract }}
+#error "WLC requires generated-code contract {{ contract }}"
+#endif
+{% if float32 or float64 %}
+
+#if defined(__cplusplus)
+{% if float32 %}
+static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128 && FLT_MIN_EXP == -125, "WLC float32 requires IEEE-754 binary32");
+{% endif %}
+{% if float64 %}
+static_assert(sizeof(double) == 8 && FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021, "WLC float64 requires IEEE-754 binary64");
+{% endif %}
+#else
+{% if float32 %}
+_Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128 && FLT_MIN_EXP == -125, "WLC float32 requires IEEE-754 binary32");
+{% endif %}
+{% if float64 %}
+_Static_assert(sizeof(double) == 8 && FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021, "WLC float64 requires IEEE-754 binary64");
+{% endif %}
+#endif
+{% endif %}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+{{ declarations }}#ifdef __cplusplus
+}
+#endif
+
+#endif

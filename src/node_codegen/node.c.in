@@ -1,0 +1,113 @@
+{% if lease_ms and not dynamic %}
+{% if on_open %}
+static void {{ name }}_session_open(void *wl_user, uint32_t wl_peer) {
+  {{ on_open }}(({{ name }}_node_t *)wl_user, wl_peer);
+}
+{% endif %}
+{% if on_close %}
+static void {{ name }}_session_close(void *wl_user, uint32_t wl_peer, wl_session_close_reason_t wl_reason) {
+  {{ on_close }}(({{ name }}_node_t *)wl_user, wl_peer, wl_reason);
+}
+{% endif %}
+{% endif %}
+{% for r in sends %}
+wl_err_t {{ name }}_send_{{ r.name }}({{ name }}_node_t *self, const {{ r.name }}_t *message) {
+  if (self == NULL || message == NULL) return WL_ERR_INVALID_ARG;
+  uint8_t *frame; size_t capacity;
+  wl_err_t error = wl_endpoint_msg_claim(&self->node.core, &frame, &capacity);
+  if (error != WL_OK) return error;
+  size_t length = 0U;
+  if ({{ r.name }}_encode(message, frame + 4U, capacity - 4U, &length) != WL_CODEC_OK) return WL_ERR_CORRUPT_PAYLOAD;
+  error = wl_wire_frame_seal(frame, capacity, WL_WIRE_MSG, {{ r.id }}U, length);
+  return error == WL_OK ? wl_endpoint_msg_commit(&self->node.core, length + 4U) : error;
+}
+{% endfor %}
+{% include "calls.c.in" %}
+{% if has_route %}
+{% include "route.c.in" %}
+{% endif %}
+{% if tx %}
+static wl_err_t {{ name }}_sync_write(wl_node_t *node, const uint8_t *data, size_t length) {
+  {{ name }}_node_t *self = ({{ name }}_node_t *)node;
+  return self->tx_write(self, data, length);
+}
+{% endif %}
+{% if stream %}
+static const wl_node_stream_ops_t {{ name }}_stream_ops = {
+  .init = wl_packet_stream_{{ stream.connector }}_init,
+  .submit = wl_packet_stream_{{ stream.connector }}_submit,
+  .feed = wl_packet_stream_{{ stream.connector }}_feed,
+  .abort_rx = wl_packet_stream_abort_rx,
+  .notify = wl_packet_stream_notify,
+  .framing = {{ stream.framing }}
+};
+{% endif %}
+{% if rx_routes %}
+static const wl_rx_route_t {{ name }}_rx_routes[] = {
+{% for id, mask in rx_routes %}
+  { {{- id }}U, {{ mask }}U, 0U},
+{% endfor %}
+};
+{% endif %}
+static wl_err_t {{ name }}_bind_impl({{ name }}_node_t *self, uint32_t instance, wl_transport_t *transport{{ tx_param }}{{ handler_params }}) {
+  if (self == NULL) return WL_ERR_INVALID_ARG;
+{% if tx %}
+  if (transport == NULL && tx_write == NULL) return WL_ERR_INVALID_ARG;
+{% endif %}
+{% if dynamic %}
+  if (handlers == NULL) return WL_ERR_INVALID_ARG;
+  self->handlers = *handlers;
+{% endif %}
+{% if tx %}
+  self->tx_write = tx_write;
+{% endif %}
+  const wl_node_layout_t layout = {
+    .instance = instance, .has_tx = {{ 1 if tx else 0 }}, .rx_slots = {{ rx_slots }}U,
+    .route = {{ name ~ "_route" if has_route else "NULL" }}, .user = {{ "user" if dynamic else "NULL" }},
+    .rx_storage = &self->rx[0][0], .rx_storage_size = sizeof(self->rx),
+    .rx_frame_max = {{ upper }}_RX_FRAME_MAX, .tx_frame_max = {{ upper }}_TX_FRAME_MAX,
+    .rx_wire_max = {{ upper }}_RX_WIRE_MAX, .tx_wire_max = {{ upper }}_TX_WIRE_MAX,
+{% if lease_ms %}
+    .session = &self->session,
+    .session_config = { .role = WL_SESSION_{{ role }}, .lease_ms = {{ lease_ms }}U,
+      .on_open = {{ open_hook }}, .on_close = {{ close_hook }}, .session_user = {{ "user" if dynamic else "self" }} },
+{% endif %}
+{% if rx_routes %}
+    .rx_routes = {{ name }}_rx_routes, .rx_route_count = {{ rx_routes|length }}U,
+{% endif %}
+{% if rpc_first %}
+    .tx_priority = WL_TX_PRIORITY_RPC_FIRST,
+{% endif %}
+{% if overwrite %}
+    .msg_policy = WL_MSG_POLICY_OVERWRITE,
+{% endif %}
+{% if aligned %}
+    .rx_unit_size = {{ upper }}_RX_UNIT_SIZE,
+{% endif %}
+{% if stream %}
+    .stream = &self->stream, .stream_ops = &{{ name }}_stream_ops,
+    .stream_tx_wire = {self->tx_wire, sizeof(self->tx_wire)},
+{% endif %}
+    .storage = {
+{% for slot in storage %}
+          .{{ slot.field }} = {{ slot.pointer }}, .{{ slot.stride_field }} = {{ slot.stride }}U,
+{% endfor %}
+{% if multi_message %}
+          .message_slots = {{ tx_msg_slots }}U,
+{% endif %}
+    }
+  };
+  return transport != NULL ? wl_node_bind_transport(&self->node, &layout, transport)
+                           : wl_node_bind_sync(&self->node, &layout, {{ name ~ "_sync_write" if tx else "NULL" }});
+}
+{% for b in binds %}
+wl_err_t {{ name }}_bind{{ b.suffix }}({{ name }}_node_t *self{{ b.params }}{{ handler_params }}) {
+{% if b.explicit %}
+  if (instance == 0U) return WL_ERR_INVALID_ARG;
+{% endif %}
+{% if not b.sync %}
+  if (transport == NULL) return WL_ERR_INVALID_ARG;
+{% endif %}
+  return {{ name }}_bind_impl(self, {{ "instance" if b.explicit else "0U" }}, {{ "NULL" if b.sync else "transport" }}{{ b.write_arg }}{{ ", handlers, user" if dynamic else "" }});
+}
+{% endfor %}

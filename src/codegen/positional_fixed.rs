@@ -3,13 +3,11 @@ use std::fmt::Write;
 
 use super::{
     MessageDirections, Symbols,
-    fixed::{
-        emit_scalar_read, emit_scalar_write, emit_shape_default_clear, max_field_value_bytes,
-        shape_struct_def,
-    },
+    fixed::{emit_shape_clear, max_field_value_bytes, shape_struct_def},
     plan::MessagePlan,
+    scalar::{emit_scalar_read, emit_scalar_write},
 };
-use crate::{ast::Cardinality, semantic::ResolvedType};
+use crate::{ast::Cardinality, codec_plan::field_encoding, semantic::ResolvedType};
 
 pub(super) fn source(
     plan: &MessagePlan<'_>,
@@ -18,7 +16,7 @@ pub(super) fn source(
     _symbols: &Symbols,
 ) -> String {
     let mut out = shape_struct_def(plan, name);
-    emit_shape_default_clear(&mut out, plan, name);
+    emit_shape_clear(&mut out, plan, name);
 
     let optional: Vec<usize> = plan
         .message
@@ -54,39 +52,12 @@ pub(super) fn source(
                 if field.cardinality != Cardinality::Required {
                     writeln!(out, "  if (v->h{i}) {{").unwrap();
                 }
-                match field.ty {
-                    ResolvedType::Bool => writeln!(out, "    size += 1U;").unwrap(),
-                    ResolvedType::Uint8
-                    | ResolvedType::Uint16
-                    | ResolvedType::Uint32
-                    | ResolvedType::Fixed32 => {
-                        writeln!(out, "    size += wl_codec_vsize((uint64_t)v->v{i});").unwrap();
-                    }
-                    ResolvedType::Uint64 => {
-                        writeln!(out, "    size += wl_codec_vsize(v->v{i});").unwrap();
-                    }
-                    ResolvedType::Int8
-                    | ResolvedType::Int16
-                    | ResolvedType::Int32
-                    | ResolvedType::Enum { .. } => {
-                        writeln!(
-                            out,
-                            "    size += wl_codec_vsize((uint64_t)wl_codec_zz32(v->v{i}));"
-                        )
-                        .unwrap();
-                    }
-                    ResolvedType::Int64 => {
-                        writeln!(out, "    size += wl_codec_vsize(wl_codec_zz64(v->v{i}));")
-                            .unwrap();
-                    }
-                    ResolvedType::Float32 => writeln!(out, "    size += 4U;").unwrap(),
-                    ResolvedType::Fixed64 | ResolvedType::Float64 => {
-                        writeln!(out, "    size += 8U;").unwrap();
-                    }
-                    ResolvedType::Bytes | ResolvedType::String | ResolvedType::Message { .. } => {
-                        unreachable!()
-                    }
-                }
+                let size = super::scalar::encoded_size(
+                    field_encoding(field, plan.profile),
+                    &format!("v->v{i}"),
+                    0,
+                );
+                writeln!(out, "    size += {size};").unwrap();
                 if field.cardinality != Cardinality::Required {
                     writeln!(out, "  }}").unwrap();
                 }
@@ -183,19 +154,14 @@ pub(super) fn source(
         let mut opt_bit = 0usize;
         for (i, field) in plan.message.fields.iter().enumerate() {
             let is_opt = field.cardinality == Cardinality::Optional;
-            let indent = if is_opt {
+            if is_opt {
                 let mask = 1_u16 << opt_bit;
                 opt_bit += 1;
                 writeln!(out, "  if ((bitmap & {mask}U) != 0U) {{").unwrap();
-                "    "
             } else {
-                "  {"
-            };
-            if !is_opt {
                 writeln!(out, "  {{").unwrap();
             }
             let inner = "    ";
-            let _ = indent;
             emit_scalar_read(&mut out, field, &format!("temp.v{i}"), inner, true);
             if is_opt {
                 writeln!(out, "{inner}temp.h{i} = true;").unwrap();

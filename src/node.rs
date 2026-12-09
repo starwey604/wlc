@@ -92,7 +92,7 @@ pub struct Node {
     pub calls: Vec<RpcRoute>,
     pub serves: Vec<RpcRoute>,
 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub(crate) struct Capacity {
     pub request: u64,
     pub reply: u64,

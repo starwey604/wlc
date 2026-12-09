@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#pragma once
+#include <cfloat>
+#include <cstddef>
+#include <cstdint>
+#include <wirelink/codec.h>
+#include <wirelink/node.h>
+#include <wirelink/version.h>
+// Isolate schema names from system C++ typedefs.
+namespace {{ name }}::wlc_native {
+#include "{{ name }}.h"
+}
+// C enum macros must not rewrite scoped C++ enum member names.
+{% for e in enums %}
+{% for v in e.variants %}
+#undef {{ v.c }}
+{% endfor %}
+{% endfor %}

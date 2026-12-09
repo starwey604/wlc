@@ -16,6 +16,7 @@ mod cpp;
 mod package;
 mod plan;
 mod python;
+mod view;
 
 /// Host source API revision, independent of the generated-code contract.
 pub const BINDING_API_VERSION: u32 = 4;
@@ -121,8 +122,9 @@ pub fn generate_sdk(
         .into_iter()
         .map(|(p, c)| (format!("generated/{p}"), c))
         .collect::<BTreeMap<_, _>>();
-    cpp::emit(&plan, &mut files);
-    python::emit(&plan, &mut files);
+    let view = view::SdkView::new(&plan);
+    cpp::emit(&plan, &view, &mut files);
+    python::emit(&plan, &view, &mut files);
     package::emit(&plan, &mut files);
     files.insert("wlc-sdk-name.txt".into(), format!("{name}\n"));
     let manifest = manifest(schema, node, name, &files, &generation.codecs);

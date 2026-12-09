@@ -57,13 +57,13 @@
   "artifacts": [
     {
       "path": "business.c",
-      "size": 179196,
-      "digest": "0x1bb4702ef4fc226b"
+      "size": 178796,
+      "digest": "0x676b11f25147e19b"
     },
     {
       "path": "business.h",
-      "size": 22508,
-      "digest": "0x9d060e83d1c3f3d0"
+      "size": 22629,
+      "digest": "0xc6d58c6705407866"
     }
   ]
 }

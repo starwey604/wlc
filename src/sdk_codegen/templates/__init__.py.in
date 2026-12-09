@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Generated Wirelink SDK with synchronous and asyncio clients. Message data outlives the connection."""
+from __future__ import annotations
+
+import builtins as _builtins
+from dataclasses import dataclass as _dataclass
+from types import TracebackType as _TracebackType
+from collections.abc import AsyncIterator as _AsyncIterator
+from typing import Any as _Any
+from . import _native, _runtime
+from ._runtime import ({{ class }}, WirelinkError, ClosedError, RpcTimeoutError, CancelledError,
+    RejectedError, QueueFullError, TransportError, CodecError, InvalidArgumentError)
+
+__version__ = {{ version_literal }}
+core_version: str = _native.core_version
+codegen_contract: str = _native.codegen_contract
+binding_api: int = _native.binding_api
+{% for e in enums %}
+
+
+class {{ e.name }}(_runtime.OpenIntEnum):
+{% for v in e.variants %}
+    {{ v.name }} = {{ v.number }}
+{% endfor %}
+{% endfor %}
+{% for msg in messages %}
+
+
+@_dataclass(frozen=True, slots=True)
+class {{ msg.ty }}:
+{# Required fields precede defaulted ones; keep schema order within each group. #}
+{% set required = msg.fields|rejectattr("python.constructor_default")|list %}
+{% set defaulted = msg.fields|selectattr("python.constructor_default")|list %}
+{% for f in required + defaulted %}
+    {{ f.name }}: {{ f.python.ty }}{{ f.python.constructor_default }}
+{% endfor %}
+
+    def __post_init__(self) -> None:
+{% if not msg.fields %}
+        pass
+{% endif %}
+{% for f in msg.fields %}
+{% if f.optional %}
+        if self.{{ f.name }} is not None:
+{% endif %}
+{{ "            " if f.optional else "        " }}object.__setattr__(self, "{{ f.name }}", {{ f.python.validate }})
+{% endfor %}
+{% for f in msg.fields %}
+{% if f.python.default %}
+
+    @_builtins.property
+    def {{ f.name }}_or_default(self) -> {{ f.python.scalar }}:
+        return {{ f.python.default }} if self.{{ f.name }} is None else self.{{ f.name }}
+{% endif %}
+{% endfor %}
+
+    def _to_native(self) -> tuple[_Any, ...]:
+        return ({% for f in msg.fields %}{{ f.python.to_native }}, {% endfor %})
+
+    @_builtins.classmethod
+    def _from_native(cls, value: tuple[_Any, ...]) -> {{ msg.ty }}:
+        return cls(
+{% for f in msg.fields %}
+            {{ f.name }}={{ f.python.from_native }},
+{% endfor %}
+        )
+{% endfor %}
+{% include "client.py.in" %}
+{% set asynchronous = false %}
+{% include "rpc.py.in" %}
+{% include "stream.py.in" %}
+{% include "async_client.py.in" %}
+{% set asynchronous = true %}
+{% include "stream.py.in" %}
+{% include "rpc.py.in" %}
+
+
+__all__ = [
+    "Client", "AsyncClient", "{{ class }}", "WirelinkError", "ClosedError", "RpcTimeoutError", "CancelledError",
+    "RejectedError", "QueueFullError", "TransportError", "CodecError", "InvalidArgumentError",
+    "core_version", "codegen_contract", "binding_api", "__version__",
+{% for e in enums %}
+    "{{ e.name }}",
+{% endfor %}
+{% for msg in messages %}
+    "{{ msg.ty }}",
+{% endfor %}
+]

@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#pragma once
+#include <stddef.h>
+#include <wirelink/host/endpoint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct {
+  void* endpoint;
+  const void* request;
+  void* response;
+  wl_host_rpc_notify_fn notify;
+  void* notify_context;
+} {{ name }}_sdk_call_t;
+{% for rpc in calls %}
+wl_err_t {{ name }}_sdk_{{ rpc.c }}_submit({{ name }}_sdk_call_t*, uint32_t, uint32_t, wl_host_rpc_notify_fn, void*, wl_call_handle_t*);
+{% endfor %}
+{% for route in recvs %}
+void {{ name }}_sdk_push_{{ route.c }}(void* state, const void* message);
+{% endfor %}
+#ifdef __cplusplus
+}
+#endif

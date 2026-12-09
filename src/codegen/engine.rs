@@ -2,8 +2,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    MessageDirections, Symbols, c_identifier, c_type, descriptor, fixed, flat, packed,
-    plan::MessagePlan, positional, type_name,
+    MessageDirections, Symbols, c_identifier, descriptor, fixed, flat, packed, plan::MessagePlan,
+    positional, type_name,
 };
 use crate::{
     ast::Cardinality,
@@ -245,15 +245,9 @@ fn emit_direct_clear(plan: &MessagePlan<'_>, symbols: &Symbols) -> String {
             out.push_str(&format!("  {child_fn}_clear(&value->{ident});\n"));
             continue;
         }
-        let Some(default) = &field.default else {
-            continue;
-        };
-        let (_, signed, unsigned, literal, _) = descriptor::field_descriptor_data(field);
-        match default {
-            FieldDefault::Bool(true) => {
-                out.push_str(&format!("  value->{ident} = true;\n"));
-            }
-            FieldDefault::String(s) if !s.is_empty() => {
+        if let Some(FieldDefault::String(s)) = &field.default {
+            if !s.is_empty() {
+                let (_, _, unsigned, literal, _) = descriptor::field_descriptor_data(field);
                 if field.max_length.is_some() {
                     out.push_str(&format!(
                         "  value->{ident}.length = {unsigned}U;\n  memcpy(value->{ident}.data, {literal}, {unsigned}U);\n"
@@ -264,25 +258,8 @@ fn emit_direct_clear(plan: &MessagePlan<'_>, symbols: &Symbols) -> String {
                     ));
                 }
             }
-            FieldDefault::Int8(_)
-            | FieldDefault::Int16(_)
-            | FieldDefault::Int32(_)
-            | FieldDefault::Int64(_)
-            | FieldDefault::Enum(_)
-                if signed != 0 =>
-            {
-                out.push_str(&format!(
-                    "  value->{ident} = ({})({signed}LL);\n",
-                    c_type(&field.ty)
-                ));
-            }
-            _ if unsigned != 0 => {
-                out.push_str(&format!(
-                    "  value->{ident} = ({})UINT64_C({unsigned});\n",
-                    c_type(&field.ty)
-                ));
-            }
-            _ => {}
+        } else if let Some(value) = super::scalar::nonzero_default(field) {
+            out.push_str(&format!("  value->{ident} = {value};\n"));
         }
     }
     out.push_str("}\n");

@@ -24,13 +24,13 @@
     },
     {
       "path": "business.h",
-      "size": 2100,
-      "digest": "0x52e8263923975a48"
+      "size": 2101,
+      "digest": "0x7bef28d70931c1de"
     },
     {
       "path": "business_manifest.json",
       "size": 1045,
-      "digest": "0x0395395673ec27d0"
+      "digest": "0xcc422f64cbfbd605"
     }
   ]
 }

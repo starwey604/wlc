@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <{{ name }}/client.hpp>
+#include "values.hpp"
+#include "endpoint.h"
+{% if recvs %}
+#include "recv_queue.hpp"
+{% endif %}
+#include <memory>
+#include <new>
+namespace {{ name }} {
+using namespace wlc_native;
+{% if recvs %}
+namespace wlc_detail {
+struct RecvState {
+{% for route in recvs %}
+  RecvQueue<::{{ name }}::{{ route.ty }}> queue_{{ route.name }};
+{% endfor %}
+};
+}
+using wlc_recv_owner = std::shared_ptr<wlc_detail::RecvState>;
+namespace {
+void on_close(wl_node_t* node) noexcept {
+  auto& state = **static_cast<wlc_recv_owner*>(node->user);
+{% for route in recvs %}
+  state.queue_{{ route.name }}.close();
+{% endfor %}
+}
+}
+{% endif %}
+namespace {
+void destroy(wl_node_t* node) noexcept {
+{% if recvs %}
+  on_close(node);
+  delete static_cast<wlc_recv_owner*>(node->user);
+{% endif %}
+  delete reinterpret_cast<{{ name }}_node_t*>(node);
+}
+wl_err_t create(uint32_t instance, wl_transport_t* transport, wl_node_t** out) {
+  auto owner = std::make_unique<{{ name }}_node_t>();
+{% if recvs %}
+  auto state = std::make_unique<wlc_recv_owner>(std::make_shared<wlc_detail::RecvState>());
+{% endif %}
+  const auto status = {{ name }}_bind_instance(owner.get(), instance, transport);
+{% if recvs %}
+  if (status == WL_OK) owner->node.user = state.release();
+{% endif %}
+  if (status == WL_OK) *out = &owner.release()->node;
+  return status;
+}
+constexpr wirelink::EndpointFactory factory{create, destroy{{ ", on_close" if recvs else "" }}};
+}
+wirelink::Result<Client> Client::connect(const wirelink::{{ class }}Options& options) {
+  return from_session({{ connector }}(options, factory));
+}
+wirelink::Result<Client> Client::connect(wirelink::TransportOptions options) {
+  return from_session(wirelink::Session::connect(options, factory));
+}
+wirelink::Result<Client> Client::from_session(wirelink::Result<wirelink::Session> session) {
+  if (!session) return session.error();
+  Client client(std::move(session).value());
+{% if recvs %}
+  const auto status = client.session_.run([&](wl_node_t* node, uint32_t) {
+    client.recv_ = *static_cast<wlc_recv_owner*>(node->user);
+    return WL_OK;
+  });
+  if (status != WL_OK) return wirelink::Error::local(status);
+{% endif %}
+  return client;
+}
+{% for route in sends %}
+wirelink::Result<void> Client::send_{{ route.name }}(const {{ route.ty }}& message) {
+  {{ route.c }}_t payload{};
+  if (!wlc_detail::to_c(message, payload)) return wirelink::Error::local(WL_ERR_INVALID_ARG);
+  auto status = session_.run([&](wl_node_t* node, uint32_t) {
+    return {{ name }}_send_{{ route.c }}(reinterpret_cast<{{ name }}_node_t*>(node), &payload);
+  });
+  if (status != WL_OK) return wirelink::Error::local(status);
+  return {};
+}
+{% endfor %}
+{% if recvs %}
+bool Client::recv_closed() const noexcept { return !recv_ || recv_->queue_{{ recvs[0].name }}.closed(); }
+void Client::attach_recv_signal(std::shared_ptr<wirelink::CompletionSignal> signal) noexcept {
+  if (!recv_) return;
+{% for route in recvs %}
+  recv_->queue_{{ route.name }}.attach(signal);
+{% endfor %}
+}
+{% endif %}
+{% for route in recvs %}
+extern "C" void {{ name }}_sdk_push_{{ route.c }}(void* state, const void* message) {
+  auto& queue = (*static_cast<wlc_recv_owner*>(state))->queue_{{ route.name }};
+  try { queue.push(wlc_detail::from_c(*static_cast<const {{ route.c }}_t*>(message))); }
+  catch (const std::bad_alloc&) { queue.note_drop(); }
+}
+wirelink::Result<{{ route.ty }}> Client::recv_{{ route.name }}(std::chrono::milliseconds timeout) {
+  if (session_.on_owner_thread()) return wirelink::Error::local(WL_ERR_REENTRANT);
+  if (!recv_) return wirelink::Error::local(WL_ERR_NOT_INITIALIZED);
+  return recv_->queue_{{ route.name }}.recv(timeout);
+}
+std::optional<{{ route.ty }}> Client::try_recv_{{ route.name }}() { return recv_ ? recv_->queue_{{ route.name }}.try_recv() : std::nullopt; }
+std::size_t Client::recv_{{ route.name }}_dropped() const noexcept { return recv_ ? recv_->queue_{{ route.name }}.dropped() : 0; }
+{% endfor %}
+{% for rpc in calls %}
+wirelink::Result<{{ rpc.response }}> Client::{{ rpc.name }}(const {{ rpc.request }}& request,
+    std::chrono::milliseconds timeout) {
+  if (session_.on_owner_thread()) return wirelink::Error::local(WL_ERR_REENTRANT);
+  auto operation = {{ rpc.name }}_async(request, timeout);
+  if (!operation) return operation.error();
+  return operation.value().result();
+}
+wirelink::Result<wirelink::Operation<{{ rpc.response }}>> Client::{{ rpc.name }}_async(const {{ rpc.request }}& request,
+    std::chrono::milliseconds timeout) {
+  if (timeout.count() <= 0 || timeout.count() > INT32_MAX)
+    return wirelink::Error::local(WL_ERR_INVALID_ARG);
+  struct wlc_call_state final : wirelink::detail::OperationState<{{ rpc.response }}> {
+    {{ rpc.c_request }}_t request{};
+    {{ rpc.c_response }}_t response{};
+    {{ name }}_sdk_call_t bridge{};
+    wl_err_t submit(uint32_t now, uint32_t timeout, wl_host_rpc_notify_fn notify, void* context,
+        wl_call_handle_t* call) noexcept override {
+      bridge.endpoint = this->endpoint;
+      bridge.request = &request;
+      bridge.response = &response;
+      return {{ name }}_sdk_{{ rpc.c }}_submit(&bridge, now, timeout, notify, context, call);
+    }
+    {{ rpc.response }} decode_response() override { return wlc_detail::from_c(response); }
+  };
+  try {
+    auto call = std::make_shared<wlc_call_state>();
+    if (!wlc_detail::to_c(request, call->request)) return wirelink::Error::local(WL_ERR_INVALID_ARG);
+    const auto error = session_.submit(call, static_cast<uint32_t>(timeout.count()));
+    if (error != WL_OK) return wirelink::Error::local(error);
+    return wirelink::Operation<{{ rpc.response }}>(std::move(call));
+  } catch (const std::bad_alloc&) { return wirelink::Error::local(WL_ERR_NO_MEM); }
+}
+
+{% endfor %}
+} // namespace {{ name }}

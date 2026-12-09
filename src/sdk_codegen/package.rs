@@ -6,7 +6,6 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
     let name = &plan.options.name;
     let distribution = format!("wirelink-{}", plan.package.replace('_', "-"));
     let upper = name.to_uppercase();
-    let api = BINDING_API_VERSION.to_string();
     let transport = plan.options.transport;
     let (components, libraries, static_deps, example, build_note) = match transport {
         super::SdkTransport::Udp => (
@@ -31,18 +30,6 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
             " Enable the Wirelink USB bulk adapter. Provide its matching position-independent backend target before finding the package (`WirelinkBackend::usb`). Distribute the USB system runtime as required for the target platform.",
         ),
     };
-    let mut stream_guide = String::new();
-    if let Some(r) = plan.node.send_routes.first() {
-        let m = super::plan::identifier(&r.message_name);
-        stream_guide.push_str(&format!("Send an ordinary message with `send_{m}`; Python also accepts an owned dataclass via `send_{m}_message`.\n\n"));
-    }
-    if let Some(r) = plan.node.recv_routes.first() {
-        let m = super::plan::identifier(&r.message_name);
-        stream_guide.push_str(&format!("Use `recv_{m}` to wait or `try_recv_{m}` to poll. Each receive route has its own 64-item FIFO. On overflow the oldest item is replaced. `recv_{m}_dropped()` counts lost items, including allocation failures. Buffered items remain readable after close. Once drained, a Python receive raises `ClosedError`; a receive deadline raises `RpcTimeoutError`.\n\nUse `async for item in client.iter_{m}()` to read until close, or `await client.recv_{m}(timeout=None)` to wait without a deadline.\n\n"));
-    }
-    if !stream_guide.is_empty() {
-        stream_guide.insert_str(0, "## Ordinary messages\n\n");
-    }
     #[derive(serde::Serialize)]
     struct BuildInfo<'a> {
         format: &'static str,
@@ -54,44 +41,65 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         namespace: name,
         endpoint_contract: 1,
     });
-    let values = [
-        ("BUILD_INFO", build_info.as_str()),
-        ("STREAM_GUIDE", stream_guide.as_str()),
-        ("TRANSPORT", transport.name()),
-        ("CLASS", transport.class()),
-        ("COMPONENTS", components),
-        ("LIBRARIES", libraries),
-        ("STATIC_DEPS", static_deps),
-        ("EXAMPLE", example),
-        ("BUILD_NOTE", build_note),
-        ("NAME", name.as_str()),
-        ("PY_PACKAGE", plan.package.as_str()),
-        ("CMAKE_PACKAGE", plan.cmake_package.as_str()),
-        ("CMAKE_VERSION", plan.cmake_version.as_str()),
-        ("VERSION", plan.options.package_version.as_str()),
-        ("UPPER", upper.as_str()),
-        ("DISTRIBUTION", distribution.as_str()),
-        ("BINDING_API", api.as_str()),
-    ];
+    #[derive(serde::Serialize)]
+    struct Package<'a> {
+        build_info: String,
+        send: Option<String>,
+        recv: Option<String>,
+        transport: &'a str,
+        class: &'a str,
+        components: &'a str,
+        libraries: &'a str,
+        static_deps: &'a str,
+        example: &'a str,
+        build_note: &'a str,
+        name: &'a str,
+        py_package: &'a str,
+        cmake_package: &'a str,
+        cmake_version: &'a str,
+        version: &'a str,
+        upper: String,
+        distribution: &'a str,
+        binding_api: u32,
+    }
+    let context = Package {
+        build_info,
+        send: plan
+            .node
+            .send_routes
+            .first()
+            .map(|r| super::plan::identifier(&r.message_name)),
+        recv: plan
+            .node
+            .recv_routes
+            .first()
+            .map(|r| super::plan::identifier(&r.message_name)),
+        transport: transport.name(),
+        class: transport.class(),
+        components,
+        libraries,
+        static_deps,
+        example,
+        build_note,
+        name,
+        py_package: &plan.package,
+        cmake_package: &plan.cmake_package,
+        cmake_version: &plan.cmake_version,
+        version: &plan.options.package_version,
+        upper,
+        distribution: &distribution,
+        binding_api: BINDING_API_VERSION,
+    };
     for (path, template) in [
-        (
-            "CMakeLists.txt".to_owned(),
-            include_str!("templates/CMakeLists.txt.in"),
-        ),
+        ("CMakeLists.txt".into(), "CMakeLists.txt.in"),
         (
             format!("cmake/{}Config.cmake.in", plan.cmake_package),
-            include_str!("templates/Config.cmake.in"),
+            "Config.cmake.in",
         ),
-        (
-            "pyproject.toml".to_owned(),
-            include_str!("templates/pyproject.toml.in"),
-        ),
-        (
-            "README.md".to_owned(),
-            include_str!("templates/README.md.in"),
-        ),
+        ("pyproject.toml".into(), "pyproject.toml.in"),
+        ("README.md".into(), "README.md.in"),
     ] {
-        files.insert(path, crate::template::render(template, &values));
+        files.insert(path, crate::template::render(template, &context));
     }
     #[derive(serde::Serialize)]
     struct SdkInfo<'a> {

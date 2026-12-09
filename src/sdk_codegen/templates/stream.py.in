@@ -1,0 +1,62 @@
+{% set prefix = "async " if asynchronous else "" %}
+{% set wait = "await " if asynchronous else "" %}
+{% for route in sends %}
+{% set fields = messages[route.message_index].fields %}
+
+    {{ prefix }}def send_{{ route.name }}(self{{ ", *" if fields else "" }}{% for f in fields %}, {{ f.name }}: {{ f.python.ty }}{{ f.python.constructor_default }}{% endfor %}) -> None:
+        {{ wait }}self.send_{{ route.name }}_message({{ route.ty }}({% for f in fields %}{{ f.name }}={{ f.name }}, {% endfor %}))
+
+    {{ prefix }}def send_{{ route.name }}_message(self, message: {{ route.ty }}) -> None:
+{% if asynchronous %}
+        self._check_loop()
+        if self._closing:
+            _runtime._raise(_native.closed_error())
+{% endif %}
+        if not isinstance(message, {{ route.ty }}):
+            raise TypeError("message must be {{ route.ty }}")
+{% if asynchronous %}
+        error = await _runtime.asyncio.to_thread(self._client.send_{{ route.name }}, message._to_native())
+{% else %}
+        error = self._client.send_{{ route.name }}(message._to_native())
+{% endif %}
+        if error is not None:
+            _runtime._raise(error)
+{% endfor %}
+{% if asynchronous and recvs %}
+
+    def _drain_receivers(self) -> None:
+        closed = self._client.recv_closed
+{% for route in recvs %}
+        self._drain_route("{{ route.name }}", self.try_recv_{{ route.name }}, closed)
+{% endfor %}
+{% endif %}
+{% for route in recvs %}
+{% if asynchronous %}
+
+    async def recv_{{ route.name }}(self, *, timeout: float | None = 1.0) -> {{ route.ty }}:
+        return await self._receive("{{ route.name }}", timeout)
+
+    async def iter_{{ route.name }}(self) -> _AsyncIterator[{{ route.ty }}]:
+        while True:
+            try:
+                item = await self.recv_{{ route.name }}(timeout=None)
+            except ClosedError:
+                return
+            yield item
+{% else %}
+
+    def recv_{{ route.name }}(self, *, timeout: float = 1.0) -> {{ route.ty }}:
+        value, error = self._client.recv_{{ route.name }}(_runtime.recv_timeout_ms(timeout))
+        if error is not None:
+            _runtime._raise(error)
+        assert value is not None
+        return {{ route.ty }}._from_native(value)
+{% endif %}
+
+    def try_recv_{{ route.name }}(self) -> {{ route.ty }} | None:
+        value = self._client.try_recv_{{ route.name }}()
+        return None if value is None else {{ route.ty }}._from_native(value)
+
+    def recv_{{ route.name }}_dropped(self) -> int:
+        return self._client.recv_{{ route.name }}_dropped()
+{% endfor %}

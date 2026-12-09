@@ -50,6 +50,18 @@ fn project_is_deterministic_and_emits_one_external_client_node() {
     let generated = sdk(SCHEMA, "").unwrap();
     assert_eq!(generated, sdk(SCHEMA, "").unwrap());
     assert!(!generated.files["generated/device.c"].contains("fingerprint"));
+    let (preamble, declarations) = generated.files["generated/device.h"]
+        .split_once("extern \"C\" {")
+        .unwrap();
+    for include in ["<wirelink/node.h>", "<stdalign.h>", "<wirelink/version.h>"] {
+        assert!(preamble.contains(include));
+    }
+    assert!(preamble.contains("#if WIRELINK_CODEGEN_CONTRACT"));
+    assert!(!declarations.contains("#include"));
+    let (global, _) = generated.files["src/native.hpp"]
+        .split_once("namespace device::wlc_native")
+        .unwrap();
+    assert!(global.contains("#include <wirelink/version.h>"));
     assert!(generated.files["generated/device.h"].contains("device_node_t"));
     assert!(generated.files["generated/device.h"].contains("device_call_get_info_ex"));
     assert!(

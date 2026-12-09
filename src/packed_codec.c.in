@@ -1,59 +1,72 @@
-@STORAGE@void @NAME@_clear(@TYPE@_t *value) {
+{{ storage }}void {{ name }}_clear({{ ty }}_t *value) {
   if (value != NULL) {
     memset(value, 0, sizeof(*value));
   }
 }
 
-/* PACKED_ENCODE_BEGIN */
-@STORAGE@size_t @NAME@_encoded_size(const @TYPE@_t *value) {
+{% if encode %}
+{{ storage }}size_t {{ name }}_encoded_size(const {{ ty }}_t *value) {
   if (value == NULL) {
     return SIZE_MAX;
   }
-@OPTIONAL_MEASURE@  return @WIRE_BYTES@U;
+{% if not required %}
+  if (!value->has_{{ field }}) return 0U;
+{% endif %}
+  return {{ wire_bytes }}U;
 }
 
-@STORAGE@wl_codec_status_t @NAME@_encode(const @TYPE@_t *value, uint8_t *out, size_t out_capacity, size_t *out_length) {
+{{ storage }}wl_codec_status_t {{ name }}_encode(const {{ ty }}_t *value, uint8_t *out, size_t out_capacity, size_t *out_length) {
   if (value == NULL) {
     return WL_CODEC_ERR_INVALID_VALUE;
   }
-@OPTIONAL_ENCODE@  if (out_length == NULL || out == NULL) {
+{% if not required %}
+  if (!value->has_{{ field }}) {
+    if (out_length == NULL) return WL_CODEC_ERR_INVALID_VALUE;
+    *out_length = 0U;
+    return WL_CODEC_OK;
+  }
+{% endif %}
+  if (out_length == NULL || out == NULL) {
     return WL_CODEC_ERR_INVALID_VALUE;
   }
-  if (out_capacity < @WIRE_BYTES@U) {
+  if (out_capacity < {{ wire_bytes }}U) {
     return WL_CODEC_ERR_CAPACITY;
   }
-  static const uint8_t prefix[@PREFIX_BYTES@] = {@PREFIX_INIT@};
+  static const uint8_t prefix[{{ prefix_bytes }}] = { {{- prefix_init -}} };
   memcpy(out, prefix, sizeof(prefix));
   uint8_t *cursor = out + sizeof(prefix);
-  for (size_t i = 0U; i < @COUNT@U; ++i) {
-    @UINT_TYPE@ bits = 0U;
-    memcpy(&bits, &value->@FIELD@[i], sizeof(bits));
-    @PUT_LE@(cursor, bits);
-    cursor += @ELEM_BYTES@U;
+  for (size_t i = 0U; i < {{ count }}U; ++i) {
+    uint{{ bits }}_t bits = 0U;
+    memcpy(&bits, &value->{{ field }}[i], sizeof(bits));
+    wl_codec_put_le{{ bits }}(cursor, bits);
+    cursor += {{ elem_bytes }}U;
   }
-  *out_length = @WIRE_BYTES@U;
+  *out_length = {{ wire_bytes }}U;
   return WL_CODEC_OK;
 }
-/* PACKED_ENCODE_END */
+{% endif %}
 
-/* PACKED_DECODE_BEGIN */
-@STORAGE@wl_codec_status_t @NAME@_decode(const uint8_t *input, size_t input_length, @TYPE@_t *out) {
+{% if decode %}
+{{ storage }}wl_codec_status_t {{ name }}_decode(const uint8_t *input, size_t input_length, {{ ty }}_t *out) {
   if (out == NULL || (input_length != 0U && input == NULL)) {
     return WL_CODEC_ERR_INVALID_VALUE;
   }
-  if (input_length == @WIRE_BYTES@U) {
-    static const uint8_t prefix[@PREFIX_BYTES@] = {@PREFIX_INIT@};
+  if (input_length == {{ wire_bytes }}U) {
+    static const uint8_t prefix[{{ prefix_bytes }}] = { {{- prefix_init -}} };
     if (memcmp(input, prefix, sizeof(prefix)) == 0) {
       const uint8_t *cursor = input + sizeof(prefix);
-@OPTIONAL_PRESENCE@      for (size_t i = 0U; i < @COUNT@U; ++i) {
-        @UINT_TYPE@ bits = @GET_LE@(cursor);
-        memcpy(&out->@FIELD@[i], &bits, sizeof(bits));
-        cursor += @ELEM_BYTES@U;
+{% if not required %}
+      out->has_{{ field }} = true;
+{% endif %}
+      for (size_t i = 0U; i < {{ count }}U; ++i) {
+        uint{{ bits }}_t bits = wl_codec_get_le{{ bits }}(cursor);
+        memcpy(&out->{{ field }}[i], &bits, sizeof(bits));
+        cursor += {{ elem_bytes }}U;
       }
       return WL_CODEC_OK;
     }
   }
-  @TYPE@_t scratch;
-  return wl_codec_decode(&@NAME@_desc, input, input_length, out, &scratch);
+  {{ ty }}_t scratch;
+  return wl_codec_decode(&{{ name }}_desc, input, input_length, out, &scratch);
 }
-/* PACKED_DECODE_END */
+{% endif %}

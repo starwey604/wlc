@@ -3,7 +3,7 @@
 #include <wirelink/cpp/operation.hpp>
 #include <array>
 
-namespace @NAME@::wlc_detail {
+namespace {{ name }}::wlc_detail {
 // A slow reader never stalls delivery: all storage slots exist before bind.
 template<class T> class RecvQueue {
 public:
