@@ -22,6 +22,13 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
             r#"Serial(port="/dev/ttyUSB0")"#,
             " Enable the Wirelink serial adapter. Provide its matching position-independent backend target before finding the package (`WirelinkBackend::serial`).",
         ),
+        super::SdkTransport::UsbCtrl => (
+            "cpp_usb_ctrl",
+            "Wirelink::cpp_usb_ctrl",
+            " usb_ctrl cpp_usb_ctrl",
+            "UsbCtrl()",
+            " Enable WIRELINK_BUILD_USB_CTRL_ADAPTER and install libusb-1.0. The target needs the libusb runtime. Use a serial number to select one device when multiple interfaces match.",
+        ),
         super::SdkTransport::UsbBulk => (
             "cpp_host cpp_usb",
             "Wirelink::cpp_usb",
@@ -108,7 +115,16 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
             version: &plan.options.package_version,
         }),
     );
-    if transport != super::SdkTransport::Udp {
+    if transport == super::SdkTransport::UsbCtrl {
+        files.insert(
+            "licenses/libusb.txt".into(),
+            include_str!("templates/licenses/libusb.txt").into(),
+        );
+    }
+    if matches!(
+        transport,
+        super::SdkTransport::Serial | super::SdkTransport::UsbBulk
+    ) {
         files.insert(
             "licenses/serial-usb-backend.txt".into(),
             include_str!("templates/licenses/serial-usb-backend.txt").into(),

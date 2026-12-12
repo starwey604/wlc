@@ -49,6 +49,17 @@ pub(super) fn emit(plan: &Plan<'_>, view: &SdkView<'_>, files: &mut BTreeMap<Str
             ],
             "transport.port, transport.baud_rate",
         ),
+        super::SdkTransport::UsbCtrl => (
+            &[
+                ConnectParam::integer("vid", "std::uint16_t"),
+                ConnectParam::integer("pid", "std::uint16_t"),
+                ConnectParam::string("serial_number"),
+                ConnectParam::integer("interface_number", "int"),
+                ConnectParam::integer("transfer_timeout_ms", "std::uint32_t"),
+                ConnectParam::integer("idle_poll_ms", "std::uint32_t"),
+            ],
+            "transport.vid, transport.pid, transport.serial_number, transport.interface_number, transport.transfer_timeout_ms, transport.idle_poll_ms",
+        ),
         super::SdkTransport::UsbBulk => (
             &[
                 ConnectParam::integer("vid", "std::uint16_t"),

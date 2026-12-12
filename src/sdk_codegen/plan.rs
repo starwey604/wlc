@@ -109,6 +109,7 @@ impl<'a> Plan<'a> {
                 "Udp",
                 "Serial",
                 "UsbBulk",
+                "UsbCtrl",
                 "WirelinkError",
                 "ClosedError",
                 "RpcTimeoutError",

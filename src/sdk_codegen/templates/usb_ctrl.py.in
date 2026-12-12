@@ -1,0 +1,23 @@
+@dataclass(frozen=True, slots=True)
+class UsbCtrl:
+    vid: int = 0
+    pid: int = 0
+    serial_number: str = ""
+    interface_number: int = -1
+    transfer_timeout_ms: int = 100
+    idle_poll_ms: int = 16
+    connect_timeout: float | None = None
+    _connect_timeout_ms: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_connect_timeout_ms",
+                           0 if self.connect_timeout is None else timeout_ms(self.connect_timeout))
+        _integer(self.vid, "vid", 0, 65535)
+        _integer(self.pid, "pid", 0, 65535)
+        if not isinstance(self.serial_number, str):
+            raise TypeError("serial_number must be a string")
+        if "\0" in self.serial_number:
+            raise ValueError("serial_number contains NUL")
+        _integer(self.interface_number, "interface_number", -1, 255)
+        _integer(self.transfer_timeout_ms, "transfer_timeout_ms", 0, 0xffffffff)
+        _integer(self.idle_poll_ms, "idle_poll_ms", 0, 0x7fffffff)

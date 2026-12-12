@@ -123,6 +123,7 @@ impl<'a> SdkView<'a> {
             connector: match plan.options.transport {
                 super::SdkTransport::Udp => "wirelink::Session::connect",
                 super::SdkTransport::Serial => "wirelink::connect_serial",
+                super::SdkTransport::UsbCtrl => "wirelink::connect_usb_ctrl",
                 super::SdkTransport::UsbBulk => "wirelink::connect_usb_bulk",
             },
             version_literal: python_string(&plan.options.package_version),

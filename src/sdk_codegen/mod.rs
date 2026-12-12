@@ -25,6 +25,7 @@ pub enum SdkTransport {
     Udp,
     Serial,
     UsbBulk,
+    UsbCtrl,
 }
 
 impl SdkTransport {
@@ -33,6 +34,7 @@ impl SdkTransport {
             Self::Udp => "udp",
             Self::Serial => "serial",
             Self::UsbBulk => "usb_bulk",
+            Self::UsbCtrl => "usb_ctrl",
         }
     }
     fn class(self) -> &'static str {
@@ -40,6 +42,7 @@ impl SdkTransport {
             Self::Udp => "Udp",
             Self::Serial => "Serial",
             Self::UsbBulk => "UsbBulk",
+            Self::UsbCtrl => "UsbCtrl",
         }
     }
 }
@@ -89,6 +92,9 @@ pub fn generate_sdk(
             client.framing = Framing::CobsCrc16;
         }
         SdkTransport::Udp if node.framing == Framing::Native => {}
+        SdkTransport::UsbCtrl if node.framing == Framing::Native => {
+            client.max_payload = client.max_payload.min(508);
+        }
         SdkTransport::UsbBulk if node.framing == Framing::Native => {
             client.rx_unit_align = client.rx_unit_align.max(512);
         }

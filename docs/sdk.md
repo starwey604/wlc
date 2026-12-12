@@ -16,7 +16,12 @@ Use [compatible WLC and Wirelink versions](codegen.md#version-compatibility). Th
 
 `--transport udp` (default) uses native frames; `serial` uses COBS/CRC16;
 `usb_bulk` uses native frames with RX slots rounded to a multiple of 512 bytes.
-The Python connection option is `Udp`, `Serial`, or `UsbBulk` respectively.
+`usb_ctrl` uses one native frame per EP0 transfer, without bulk alignment.
+Build Wirelink with `WIRELINK_BUILD_USB_CTRL_ADAPTER=ON`, C++ bindings and libusb-1.0.
+Use `UsbCtrl(serial_number="...")` or `wirelink::UsbCtrlOptions` to narrow discovery.
+The default device accepts 256-byte frames (252 bytes after the native header);
+larger schemas require a matching device MTU, up to 512 bytes.
+The Python options are `Udp`, `Serial`, `UsbBulk` and `UsbCtrl`, respectively.
 C++ also accepts `wirelink::TransportOptions` for a transport that supports the
 generated framing. The stock SPI adapter requires length16_crc16.
 

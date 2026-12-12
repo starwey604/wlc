@@ -117,14 +117,14 @@ fn rejects_unsupported_nodes_before_emission() {
 
 #[test]
 fn stream_only_clients_select_their_layout_and_default_handler() {
-    use wlc::SdkTransport::{Serial, Udp, UsbBulk};
+    use wlc::SdkTransport::{Serial, Udp, UsbBulk, UsbCtrl};
     for routes in [
         "send Notice;",
         "recv Notice = app_handler;",
         "send Notice; recv Notice;",
     ] {
         let (model, node) = resolve(SIMPLE, &format!("node host {{ {routes} }}")).unwrap();
-        for transport in [Udp, Serial, UsbBulk] {
+        for transport in [Udp, Serial, UsbBulk, UsbCtrl] {
             let options = SdkOptions {
                 name: "device".into(),
                 transport,
@@ -135,6 +135,19 @@ fn stream_only_clients_select_their_layout_and_default_handler() {
                 generated.files.contains_key("licenses/asio.txt"),
                 transport == Serial
             );
+            if transport == UsbCtrl {
+                assert!(generated.files.contains_key("licenses/libusb.txt"));
+                assert!(
+                    !generated
+                        .files
+                        .contains_key("licenses/serial-usb-backend.txt")
+                );
+                assert!(generated.files["CMakeLists.txt"].contains("Wirelink::cpp_usb_ctrl"));
+                assert!(generated.files["src/client.cpp"].contains("wirelink::connect_usb_ctrl"));
+                assert!(
+                    generated.files["python/device_sdk/_runtime.py"].contains("class UsbCtrl:")
+                );
+            }
             let outer: serde_json::Value =
                 serde_json::from_str(&generated.files["wlc-sdk-manifest.json"]).unwrap();
             let inner: serde_json::Value =
@@ -156,7 +169,7 @@ fn stream_only_clients_select_their_layout_and_default_handler() {
     }
     let (model, node) =
         resolve(SIMPLE, "node host { framing = cobs_crc16; recv Notice; }").unwrap();
-    for transport in [Udp, Serial, UsbBulk] {
+    for transport in [Udp, Serial, UsbBulk, UsbCtrl] {
         assert_eq!(
             generate_sdk(
                 &model,
@@ -205,6 +218,7 @@ fn rejects_public_names_that_collide_after_mapping() {
             SIMPLE,
             "node host { send Notice; call SendNoticeMessage(Request) -> Response; }",
         ),
+        ("message UsbCtrl @id(1) {}", "node host { send UsbCtrl; }"),
         ("message UsbBulk @id(1) {}", "node host { send UsbBulk; }"),
         ("message Serial @id(1) {}", "node host { recv Serial; }"),
         (

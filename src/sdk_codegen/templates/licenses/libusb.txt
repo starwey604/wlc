@@ -1,0 +1,5 @@
+libusb-1.0 (https://libusb.info), copyright the libusb contributors.
+The USB control adapter links to libusb, licensed under the GNU Lesser
+General Public License, version 2.1 or later. Source and license:
+https://github.com/libusb/libusb
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html

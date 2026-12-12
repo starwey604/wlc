@@ -30,7 +30,7 @@ static TEMPLATES: LazyLock<Environment<'static>> = LazyLock::new(|| {
         "recv_queue.hpp.in", "native.hpp.in", "types.hpp.in", "values.hpp.in",
         "client.hpp.in", "client.cpp.in", "endpoint.h.in", "endpoint.c.in",
         "__init__.py.in", "client.py.in", "async_client.py.in", "rpc.py.in", "stream.py.in",
-        "runtime.py.in", "udp.py.in", "serial.py.in", "usb_bulk.py.in",
+        "runtime.py.in", "udp.py.in", "serial.py.in", "usb_bulk.py.in", "usb_ctrl.py.in",
         "native.pyi.in", "python.cpp.in", "error.cpp.in");
     env
 });
