@@ -131,17 +131,26 @@ fn stream_only_clients_select_their_layout_and_default_handler() {
                 ..Default::default()
             };
             let generated = generate_sdk(&model, &node, &options).unwrap();
+            assert!(
+                !generated
+                    .files
+                    .contains_key("licenses/readerwriterqueue.txt")
+            );
             assert_eq!(
                 generated.files.contains_key("licenses/asio.txt"),
                 transport == Serial
             );
+            assert_eq!(
+                generated.files.contains_key("licenses/libusb.txt"),
+                matches!(transport, UsbBulk | UsbCtrl)
+            );
+            assert_eq!(
+                generated
+                    .files
+                    .contains_key("licenses/serial-usb-backend.txt"),
+                matches!(transport, Serial | UsbBulk)
+            );
             if transport == UsbCtrl {
-                assert!(generated.files.contains_key("licenses/libusb.txt"));
-                assert!(
-                    !generated
-                        .files
-                        .contains_key("licenses/serial-usb-backend.txt")
-                );
                 assert!(generated.files["CMakeLists.txt"].contains("Wirelink::cpp_usb_ctrl"));
                 assert!(generated.files["src/client.cpp"].contains("wirelink::connect_usb_ctrl"));
                 assert!(

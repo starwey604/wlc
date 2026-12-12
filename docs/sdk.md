@@ -44,7 +44,7 @@ a serial SDK named `device`, put the following in `backend.cmake`:
 
 ```cmake
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-# For USB bulk, also set ASTRIAL_BUILD_USB to ON.
+# For USB bulk, also set ASTRIAL_ENABLE_USB to ON.
 add_subdirectory("/path/to/matching/astrial" backend EXCLUDE_FROM_ALL)
 ```
 

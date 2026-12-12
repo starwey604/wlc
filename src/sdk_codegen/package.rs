@@ -115,7 +115,10 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
             version: &plan.options.package_version,
         }),
     );
-    if transport == super::SdkTransport::UsbCtrl {
+    if matches!(
+        transport,
+        super::SdkTransport::UsbBulk | super::SdkTransport::UsbCtrl
+    ) {
         files.insert(
             "licenses/libusb.txt".into(),
             include_str!("templates/licenses/libusb.txt").into(),
@@ -134,10 +137,6 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         files.insert(
             "licenses/asio.txt".into(),
             include_str!("templates/licenses/asio.txt").into(),
-        );
-        files.insert(
-            "licenses/readerwriterqueue.txt".into(),
-            include_str!("templates/licenses/readerwriterqueue.txt").into(),
         );
     }
     for (path, contents) in [
