@@ -2,13 +2,27 @@
 
 ## 1.0.0
 
-- Generate RX metadata at the selected depth and TX records only for declared
-  roles. Use `tx_reply_slots = 1;` for serialized RPC servers (default: 3).
-  Regenerate nodes and SDKs together with the matching Wirelink runtime.
+- **Compatibility.** WLC and Wirelink 1.0.0 use SemVer in place of separate
+  code generation contract and binding API versions. CMake packages use
+  `SameMajorVersion`. Generated C checks `WIRELINK_VERSION_MAJOR` for equality
+  and `WIRELINK_VERSION_MINOR` against the minimum reported by `wlc inspect`
+  and the manifest. [1.x source compatibility](docs/codegen.md#version-compatibility)
+  targets static embedding, not a drop-in shared ABI. Regenerate pre-1.0
+  artifacts and rebuild consumers. SDK manifests now identify the same
+  client node after transport and handler selection.
 
-- Use Wirelink SemVer requirements in generated headers, manifests and SDKs.
-  Regenerate pre-1.0 artifacts and rebuild consumers. SDK manifests now identify
-  the same client node after transport and handler selection.
+- **Firmware footprint.** Generate endpoint metadata only for declared roles
+  and RX metadata at the selected depth. Serialized servers can use
+  `tx_reply_slots = 1;` (default: 3). Wirelink separates session operations
+  so `--gc-sections` can discard unused lease code and uses a 32-byte
+  nibble table for CRC-16.
+
+- **USB EP0 vendor control.** Generate a C++20 or Python client with
+  [`wlc sdk --transport usb_ctrl`](docs/sdk.md). Wirelink's C11 host uses
+  libusb-1.0 or injected `wl_usb_ctrl_io_t` callbacks. Zephyr's zero-endpoint
+  `FF/57/43` interface works standalone or in a composite device with
+  0 B additional PMA. On link loss, the runtime purges stale queued RX
+  frames on session nodes, including requests waiting for a reply slot.
 
 - Use `wlc inspect schema.wl --all-nodes` to get the module, required Wirelink version,
   transitive inputs, selected node count and framings as JSON without generating C.

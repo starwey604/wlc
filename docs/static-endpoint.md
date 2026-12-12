@@ -16,10 +16,11 @@ message Sample @id(3) { uint32 value @id(1); }
 rpc Read(ReadRequest) -> ReadResponse;
 
 node device {
-  framing = native;       // native | cobs_crc16 | length16
+  framing = native;       // native | cobs_crc16 | length16 | length16_crc16
   handlers = static;      // static | dynamic
   rx_slots = 4;           // 2 (default), 4, or 8
-  rx_unit_align = 1;      // RX stride multiple in bytes: 1 (default), 64, or 512
+  rx_unit_align = 1;      // RX stride multiple in bytes: 1 (default), 32, 64, or 512
+  tx_reply_slots = 1;     // serialized requests; default: 3
   timeout_ms = 500;       // 1..2147483647
   serve Read;
   send Sample;
@@ -38,7 +39,9 @@ Use `<node>_bind(&node, transport)` to attach a driver. The driver can provide a
 
 ## Admission, stepping, and shutdown
 
-The endpoint provides **four outbound call slots, three reply slots, and one ordinary message snapshot**, driven by a single owner executing `bind`, `send`, `call`, `cancel`, `step`, `close`, and `quiescent`.
+The example reserves one reply slot and one message slot, with no outbound call records. With `tx_reply_slots = 1;`, the next request waits in RX until the previous reply drains. All `serve` routes share the reply pool. A node with `call` routes also reserves four outbound call slots.
+
+One owner serializes `bind`, `send`, `call`, `cancel`, `step`, `close`, and `quiescent`.
 
 - **Simple call vs. `_ex`**: `<node>_call_<rpc>(self, &req, done)` passes the node pointer to `done` and arms the node's `timeout_ms` on the **next owner `step(now)`**. `<node>_call_<rpc>_ex(self, &req, now, timeout, done, user, out)` times from explicit `now` with custom `timeout`, `user` pointer, and optional cancellation handle.
 - **Handlers and callbacks**: Service handlers populate the response and return `0` or a nonzero `int32_t` business rejection status. Terminal callbacks borrow response views until return; bounded response structs can be copied by value. Local cancellation or timeout cannot roll back remote execution.

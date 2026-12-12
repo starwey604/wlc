@@ -1,27 +1,27 @@
 # WLC 编译器手册：从一份 `.wl` 生成 C11 节点与上位机 SDK
 
-[返回仓库首页](../README.md) · [工程文档总览](../docs/README.md) · [Wire v2 协议规范](../docs/wire-format.md) · [驱动移植指南](../docs/porting-adapters.md)
+[Wirelink](https://github.com/starwey604/wirelink) · [工程文档总览](https://github.com/starwey604/wirelink/blob/main/docs/README.md) · [线协议规范](https://github.com/starwey604/wirelink/blob/main/docs/wire-format.md) · [驱动移植指南](https://github.com/starwey604/wirelink/blob/main/docs/porting-adapters.md)
 
-**WLC**（Wirelink Compiler）负责校验 `.wl` 文件中的消息、RPC 和节点角色，生成**零堆分配（0 `malloc`）**的纯 C11 编解码器与强类型节点，并可一键生成 **C++20 / Python 3.10+ UDP 客户端 SDK**。
+**WLC**（Wirelink Compiler）负责校验 `.wl` 文件中的消息、RPC 和节点角色，生成**零堆分配（0 `malloc`）**的纯 C11 编解码器与强类型节点，并可一键生成 **C++20 / Python 3.10+ 客户端 SDK**。
 
 ---
 
 ## 一、 构建 WLC 与命令行速查
 
-WLC 1.0.0 生成的 C 代码要求 Wirelink 1.x，最低为 1.0.0。详见[版本兼容性](docs/codegen-cn.md#版本兼容性)。在 Wirelink 仓库根目录构建编译器并生成代码。
+WLC 1.0.0 生成的 C 代码要求 Wirelink 1.x，最低为 1.0.0。详见[版本兼容性](docs/codegen-cn.md#版本兼容性)。以下命令从 WLC 仓库根目录执行，假设 Wirelink 检出在同级的 `../wirelink/`。
 
 ```sh
-cargo build --release --locked --manifest-path wlc/Cargo.toml
-export PATH="$PWD/wlc/target/release:$PATH"
+cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"
 
 # 1. 为下位机 MCU 生成服务端角色（不引入任何客户端符号与缓冲区）
-wlc compile examples/01_rpc/calculator.wl --node server --out-dir build/server
+wlc compile ../wirelink/examples/01_rpc/arm_control.wl --node arm --out-dir build/arm
 
 # 2. 为上位机生成 Python / C++20 客户端 SDK
-wlc sdk examples/01_rpc/calculator.wl --node client --name calculator --out-dir build/calculator-sdk
+wlc sdk ../wirelink/examples/01_rpc/arm_control.wl --node controller --name arm_control --out-dir build/arm-sdk
 
 # 3. 同时生成所有节点角色（用于同进程双端回环测试）
-wlc compile examples/01_rpc/calculator.wl --all-nodes --out-dir build/loopback
+wlc compile ../wirelink/examples/01_rpc/arm_control.wl --all-nodes --out-dir build/loopback
 ```
 
 ### 节点选择规则与输出产物
@@ -34,7 +34,7 @@ wlc compile examples/01_rpc/calculator.wl --all-nodes --out-dir build/loopback
 | CLI 子命令 | 作用与常见用法 |
 | :--- | :--- |
 | `wlc compile app.wl --out-dir <dir> [--node <name> \| --all-nodes] [--previous old.wl]` | 生成一对 `.h/.c` 与 manifest（可选附加与旧版协议的兼容性检查） |
-| `wlc sdk app.wl --out-dir <dir> [--node <client>] [--name <pkg>]` | 生成可构建安装的 C++20 与 Python 3.10+ UDP 客户端 SDK 工程 |
+| `wlc sdk app.wl --out-dir <dir> [--node <client>] [--transport <type>]` | 生成 C++20 与 Python 客户端 SDK，支持 `udp`（默认）、`serial`、`usb_bulk` 和 `usb_ctrl` |
 | `wlc validate app.wl [--previous old.wl]` | 校验语法、ID 唯一性、节点路由及可选的向后兼容演进规则 |
 | `wlc plan app.wl [--node <name> \| --all-nodes]` | 打印字段编码规划、节点各方向路由及编译期计算出的帧长上限 |
 | `wlc dependencies app.wl` | 输出包含所有传递 `import` 在内的 `.wl` 依赖文件路径列表 |
@@ -48,14 +48,14 @@ wlc compile examples/01_rpc/calculator.wl --all-nodes --out-dir build/loopback
 
 <!-- [docs:calculator_schema] -->
 ```wl
-message AddRequest @id(20) {
-  int32 left @id(1);
-  int32 right @id(2);
+message MoveJointRequest @id(20) {
+  uint8 joint_id @id(1);
+  int32 target_cdeg @id(2);
 }
-message AddResponse @id(21) { int32 sum @id(1); }
-rpc Add(AddRequest) -> AddResponse;
-node client { call Add; }
-node server { serve Add; }
+message MoveJointResponse @id(21) { int32 applied_cdeg @id(1); }
+rpc MoveJoint(MoveJointRequest) -> MoveJointResponse;
+node controller { call MoveJoint; }
+node arm { serve MoveJoint; }
 ```
 <!-- [/docs:calculator_schema] -->
 
@@ -131,42 +131,44 @@ node sensor {
   - 同步模式先停止 RX 生产者。调用 `wl_node_close(&node.node, now_ms)`；若返回 `WL_ERR_WOULD_BLOCK` 或 `WL_ERR_BUSY`，继续推进关闭。成功后即可复用存储。
 - **同步物理层收发入口**：
   - 传入的发送函数接收 `(&node, data, len)`，同步接受整帧或返回 `WL_ERR_WOULD_BLOCK`。外设从忙恢复时调用 `wl_node_tx_ready(&node.node)`。
-  - 接收端根据 `framing` 调用 `wl_node_rx_packet(&node.node, data, len)`（`native`）或 `wl_node_rx_feed(&node.node, data, len, &consumed)`（流模式，务必按 `consumed` 移走已消费前缀、保留未消费尾部）。详见 [驱动移植指南](../docs/porting-adapters.md)。
+  - 接收端根据 `framing` 调用 `wl_node_rx_packet(&node.node, data, len)`（`native`）或 `wl_node_rx_feed(&node.node, data, len, &consumed)`（流模式，务必按 `consumed` 移走已消费前缀、保留未消费尾部）。详见 [驱动移植指南](https://github.com/starwey604/wirelink/blob/main/docs/porting-adapters.md)。
 - **编译期容量宏**：`<N>_{REQUEST,REPLY,MESSAGE,RX,TX}_FRAME_MAX`（规范帧上限）与 `<N>_{RX,TX}_WIRE_MAX`（计入流分帧后的物理帧上限）。业务发送槽按节点角色分配。
 
 ---
 
 ## 五、 CMake 集成与上位机 SDK 生成
 
-在 CMake 工程中集成 `.wl` 生成：
+将上面的协议保存为 `arm_control.wl`，在固件的 CMake 工程中生成服务端：
 
 ```cmake
 wirelink_wlc_generate(
-  TARGET calculator_node
-  SCHEMA "${CMAKE_CURRENT_SOURCE_DIR}/calculator.wl"
-  NODE server)
-target_link_libraries(firmware PRIVATE calculator_node)
+  TARGET arm_node
+  SCHEMA "${CMAKE_CURRENT_SOURCE_DIR}/arm_control.wl"
+  NODE arm)
+target_link_libraries(firmware PRIVATE arm_node)
 ```
 
-*(同进程双端回环将 `NODE server` 替换为 `ALL_NODES`；配置时通过 `-DWIRELINK_WLC_EXECUTABLE=...` 指定本地 `wlc` 二进制。)*
+*(同进程双端回环将 `NODE arm` 替换为 `ALL_NODES`；配置时通过 `-DWIRELINK_WLC_EXECUTABLE=...` 指定本地 `wlc` 二进制。)*
 
-生成上位机 C++20 / Python 3.10+ UDP 客户端 SDK：
+如果 USB 设备没有空余端点，用 `--transport usb_ctrl` 生成通过 EP0 发送低频 RPC 的客户端：
 
 ```sh
-wlc sdk examples/01_rpc/calculator.wl --node client \
-  --name calculator --out-dir build/calculator-sdk
+wlc sdk ../wirelink/examples/01_rpc/arm_control.wl --node controller \
+  --transport usb_ctrl --name arm_control --out-dir build/arm-usb-sdk
 ```
+
+Zephyr 的 `FF/57/43` 接口可独立使用，也可加入复合设备，不占额外端点或 PMA。每次传输一帧 `native` 数据，默认设备帧长上限为 256 B（含 4 B 帧头）。主机安装 libusb-1.0，构建 Wirelink 时启用 `WIRELINK_BUILD_USB_CTRL_ADAPTER=ON` 和 `WIRELINK_BUILD_CPP_BINDINGS=ON`。Python 客户端用 `Client.connect(UsbCtrl())` 连接。详见 [SDK 指南](docs/sdk-cn.md)。
 
 ---
 
 ## 六、 编译器自身开发与测试
 
-修改 `wlc/`（代码生成核心位于 `wlc/src/codegen/`）后，请运行完整 Rust 测试套件：
+在 WLC 仓库根目录运行：
 
 ```sh
-cargo fmt --manifest-path wlc/Cargo.toml --check
-cargo clippy --manifest-path wlc/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --manifest-path wlc/Cargo.toml --locked
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --locked
 ```
 
 生成 C 代码的测试会使用包含 WLC 的 Wirelink 仓库，或与 WLC 同级的 `wirelink/` 仓库。目录布局不同时，请用 `WIRELINK_SOURCE_DIR` 指定 Wirelink 源码根目录。

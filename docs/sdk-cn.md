@@ -12,6 +12,12 @@ cmake --build build/sdk --parallel
 
 使用[版本兼容](codegen-cn.md#版本兼容性)的 WLC 与 Wirelink。SDK 包版本由作者指定。若有多个客户端节点须传 `--node`；无显式节点时可从顶层 `rpc` 合成客户端。生成器为目标节点生成静态处理器客户端，通过 `<node>_bind_instance` 绑定所选传输，并按调用绑定完成回调。
 
+## 选择传输
+
+`--transport` 可选 `udp`（默认）、`serial`、`usb_bulk`、`usb_ctrl`。串口使用 COBS/CRC16，USB bulk 使用原生帧及 512 字节对齐的 RX 槽。
+
+`usb_ctrl` 通过 EP0 每次传输一个原生帧，无需 Bulk 对齐。主机安装 libusb-1.0，在 C++ 绑定之外启用 `WIRELINK_BUILD_USB_CTRL_ADAPTER=ON`。Python 使用 `UsbCtrl()` 自动发现接口，或用 `UsbCtrl(serial_number="...")` 选择设备。设备默认支持 256 B 整帧（含 4 B 帧头）；更大的帧需同步提高设备 MTU，上限为 512 B。
+
 ## 构建原生库或 Python wheel
 
 安装 Wirelink 时启用 `WIRELINK_BUILD_CPP_BINDINGS=ON`。CMake 会启用 host runtime、UDP 适配器、platform 和位置无关代码。生成源码包内含已生成的 C 代码，编译无需 Rust/WLC。CMake 默认 `<NAME>_BUILD_PYTHON=OFF`，wheel 打包会自动启用；原生测试受 `BUILD_TESTING` 控制。具体包命令见生成目录 README；完整可运行 C 服务端与 Python 测试见 [Calculator 指南](https://github.com/starwey604/wirelink/blob/main/examples/06_bindings/GUIDE.md)。
@@ -32,4 +38,4 @@ Python 阻塞等待会释放 GIL。`AsyncClient` 使用独立有界 completion w
 
 业务值拥有全部 string / bytes / 嵌套消息 / packed 数组；UTF-8 bound 按字节计算，NUL 合法，未知有符号枚举与浮点 bits 保留，optional 缺失与显式空值/默认值区分明确。wheel 私有静态链接原生依赖并使用独立 nanobind domain。
 
-`--transport` 可选 `udp`（默认）、`serial`、`usb_bulk`。串口使用 COBS/CRC16，USB bulk 使用原生帧及 512 字节对齐的 RX 槽。客户端可组合 `call`、`send`、`recv`。每条接收路由保留最近 64 条消息，`recv_<msg>_dropped()` 统计被替换的旧消息。关闭后先读完缓冲消息，再报告 `ClosedError`；接收超时抛出 `RpcTimeoutError`。异步客户端也可通过 `async for item in client.iter_<msg>()` 读取至关闭。
+客户端可组合 `call`、`send`、`recv`。每条接收路由保留最近 64 条消息，`recv_<msg>_dropped()` 统计被替换的旧消息。关闭后先读完缓冲消息，再报告 `ClosedError`；接收超时抛出 `RpcTimeoutError`。异步客户端也可通过 `async for item in client.iter_<msg>()` 读取至关闭。

@@ -1,8 +1,8 @@
 # WLC (Wirelink Compiler)
 
-[简体中文主页 (Simplified Chinese)](README.md) · [Wirelink Repository](../README-en.md) · [Codegen guide](docs/codegen.md) · [SDK guide](docs/sdk.md)
+[简体中文主页 (Simplified Chinese)](README.md) · [Wirelink Repository](https://github.com/starwey604/wirelink/blob/main/README-en.md) · [Codegen guide](docs/codegen.md) · [SDK guide](docs/sdk.md)
 
-WLC validates single-file Wirelink schemas (`.wl`) containing messages, RPCs, and node declarations, generating allocation-free ISO C11 codecs and typed node endpoints, plus installable C++20 / Python 3.10+ UDP client SDKs.
+WLC validates single-file Wirelink schemas (`.wl`) containing messages, RPCs, and node declarations, generating allocation-free ISO C11 codecs and typed node endpoints, plus installable C++20 / Python 3.10+ client SDKs.
 
 WLC **1.0.0** generates C for Wirelink 1.x, minimum 1.0.0. See [version compatibility](docs/codegen.md#version-compatibility).
 
@@ -10,7 +10,18 @@ WLC **1.0.0** generates C for Wirelink 1.x, minimum 1.0.0. See [version compatib
 - Nodes default to `handlers = static`, `framing = native`, `codec = schema_v1`, and `timeout_ms = 500`.
 - `wlc compile` emits one `<stem>.h/.c` pair and `<stem>_manifest.json`. Zero nodes emit pure codecs; one node is auto-selected; multiple nodes require `--node <name>` or `--all-nodes`. Legacy `--profile` and `compile-kernel` have been removed.
 
-Please read [WLC README (简体中文)](README.md) or [Wirelink (简体中文)](../README.md) for the full Chinese documentation.
+Please read [WLC README (简体中文)](README.md) or [Wirelink (简体中文)](https://github.com/starwey604/wirelink) for the full Chinese documentation.
+
+## Choose an SDK transport
+
+`wlc sdk` defaults to UDP. Select `serial`, `usb_bulk`, or `usb_ctrl` with `--transport`. For configuration or low-rate RPCs on a USB device with no spare endpoints:
+
+```sh
+wlc sdk ../wirelink/examples/01_rpc/arm_control.wl --node controller \
+  --transport usb_ctrl --name arm_control --out-dir build/arm-usb-sdk
+```
+
+This example assumes a sibling Wirelink checkout. Zephyr exposes a zero-endpoint `FF/57/43` interface on EP0, standalone or composite, with no extra PMA. Each transfer carries one native frame (default device limit: 256 B including the 4 B header). Install libusb-1.0 and build Wirelink with `WIRELINK_BUILD_USB_CTRL_ADAPTER=ON` and `WIRELINK_BUILD_CPP_BINDINGS=ON`. Connect with `Client.connect(UsbCtrl())` in Python. See the [SDK guide](docs/sdk.md).
 
 ## Send up to N elements without allocating
 

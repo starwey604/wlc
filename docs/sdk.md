@@ -36,7 +36,7 @@ Buffered messages drain before `ClosedError`; receive deadlines raise `RpcTimeou
 
 Install Wirelink with `WIRELINK_BUILD_CPP_BINDINGS=ON`. This enables the host runtime, UDP adapter, platform and position-independent code. Generated C ships inside the SDK source package, so building it needs no Rust/WLC checkout. CMake defaults `<NAME>_BUILD_PYTHON=OFF`; wheel packaging enables it, and `BUILD_TESTING` controls hand-written tests. See the generated README for exact package commands and the [Calculator guide](https://github.com/starwey604/wirelink/blob/main/examples/06_bindings/GUIDE.md) for a runnable C service and Python tests.
 
-For a serial or USB SDK, enable the matching Wirelink adapter when installing
+For a serial or USB bulk SDK, enable the matching Wirelink adapter when installing
 Wirelink. Before the generated project's `find_package`, supply its matching
 backend target just as for an [installed transport component](https://github.com/starwey604/wirelink/blob/main/site/src/content/docs/concepts/wlc-and-cmake.mdx).
 For a standalone SDK or wheel, use a CMake project include. For example, for
@@ -69,7 +69,7 @@ Blocking Python waits release the GIL. `AsyncClient` uses one bounded completion
 Business values own strings/bytes/nested messages/arrays. UTF-8 bounds count bytes, NUL is valid, unknown signed enums and float bits are preserved, and optional absence stays distinct from empty/default values. Wheels privately static-link native dependencies under separate nanobind domains.
 
 To run the compiled multi-transport SDK test on Linux, install Wirelink with
-C++ bindings and both optional transport adapters, and install nanobind 3 for
+C++ bindings and the serial and USB bulk adapters, and install nanobind 3 for
 `python3`. Supply the backend checkout used for that installation:
 
 ```sh

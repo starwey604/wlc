@@ -16,10 +16,11 @@ message Sample @id(3) { uint32 value @id(1); }
 rpc Read(ReadRequest) -> ReadResponse;
 
 node device {
-  framing = native;       // native | cobs_crc16 | length16
+  framing = native;       // native | cobs_crc16 | length16 | length16_crc16
   handlers = static;      // static | dynamic
   rx_slots = 4;           // 2（默认）、4 或 8
-  rx_unit_align = 1;      // RX 槽步长（字节）：1（默认）、64 或 512
+  rx_unit_align = 1;      // RX 槽步长（字节）：1（默认）、32、64 或 512
+  tx_reply_slots = 1;     // 串行处理请求，默认 3 个回复槽
   timeout_ms = 500;       // 1..2147483647
   serve Read;
   send Sample;
@@ -38,7 +39,9 @@ RPC 固定使用 Schema-v1；普通消息可使用 `codec = positional_v1` 或 `
 
 ## 接纳、推进与关闭
 
-核心固定支持 **4 个出站调用槽、3 个回复槽、1 个普通消息快照槽**，并由单一 owner 串行调用 `bind`、`send`、`call`、`cancel`、`step`、`close` 与 `quiescent`。
+示例节点分配 1 个回复槽和 1 个消息槽，不分配出站调用记录。设置 `tx_reply_slots = 1;` 后，下一请求留在 RX 队列中，等上一回复发送完毕才交给处理函数。所有 `serve` 路由共享回复池。只有声明 `call` 的节点才分配 4 个出站调用槽。
+
+由单一 owner 串行调用 `bind`、`send`、`call`、`cancel`、`step`、`close` 与 `quiescent`。
 
 - **简化调用与 `_ex`**：`<node>_call_<rpc>(self, &req, done)` 回调首参为节点指针，使用 `timeout_ms`，且从**下一次 `step(now)`** 开始计时；`<node>_call_<rpc>_ex(self, &req, now, timeout, done, user, out)` 从显式 `now` 计时，可传入上下文与可选取消句柄。
 - **handler 与回调生命周期**：服务端 handler 填写响应后返回 `0`（成功）或非零 `int32_t` 业务拒绝码；完成回调借用响应视图至返回前，需保留时直接按值复制有界结构体。`cancel` / `timeout` 不撤销远端执行，应用自行处理重试与幂等。
