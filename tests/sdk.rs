@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 mod common;
 use common::wirelink_root;
 use std::{fs, path::Path, process::Command};
@@ -713,7 +713,19 @@ fn compiled_transport_sdks() {
             String::from_utf8_lossy(&result.stderr)
         );
     };
-    for transport in ["udp", "serial", "usb_bulk"] {
+    let components = tempdir().unwrap();
+    run(Command::new("cmake")
+        .arg("-S")
+        .arg(&fixtures)
+        .arg("-B")
+        .arg(components.path())
+        .arg(format!("-DWLC_TEST_WIRELINK_PREFIX={prefix}")));
+    let usb_ctrl = components
+        .path()
+        .join("usb_ctrl")
+        .exists()
+        .then_some("usb_ctrl");
+    for transport in ["udp", "serial", "usb_bulk"].into_iter().chain(usb_ctrl) {
         let temp = tempdir().unwrap();
         let dir = temp.path();
         let schema = dir.join("stream.wl");
@@ -733,10 +745,12 @@ fn compiled_transport_sdks() {
             .arg(schema)
             .args(["--transport", transport, "--out-dir"])
             .arg(&sdk));
-        let tests = sdk.join("tests");
-        fs::create_dir(&tests).unwrap();
-        fs::copy(fixtures.join("client.cpp"), tests.join("client.cpp")).unwrap();
-        fs::write(tests.join("CMakeLists.txt"), format!("add_executable(stream_client_test client.cpp)\ntarget_link_libraries(stream_client_test PRIVATE StreamSdk::client)\ntarget_compile_definitions(stream_client_test PRIVATE TEST_{transport})\ntarget_compile_options(stream_client_test PRIVATE -UNDEBUG -Wall -Wextra -Wpedantic -Werror)\n")).unwrap();
+        if transport != "usb_ctrl" {
+            let tests = sdk.join("tests");
+            fs::create_dir(&tests).unwrap();
+            fs::copy(fixtures.join("client.cpp"), tests.join("client.cpp")).unwrap();
+            fs::write(tests.join("CMakeLists.txt"), format!("add_executable(stream_client_test client.cpp)\ntarget_link_libraries(stream_client_test PRIVATE StreamSdk::client)\ntarget_compile_definitions(stream_client_test PRIVATE TEST_{transport})\ntarget_compile_options(stream_client_test PRIVATE -UNDEBUG -Wall -Wextra -Wpedantic -Werror)\n")).unwrap();
+        }
         let mut config = Command::new("cmake");
         config
             .arg("-S")
@@ -753,7 +767,7 @@ fn compiled_transport_sdks() {
                 "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={}",
                 sdk.join("python/stream_sdk").display()
             ));
-        if transport != "udp" {
+        if matches!(transport, "serial" | "usb_bulk") {
             config
                 .arg(format!(
                     "-DCMAKE_PROJECT_StreamSdk_INCLUDE={}",
@@ -773,10 +787,16 @@ fn compiled_transport_sdks() {
             .arg("--build")
             .arg(&build)
             .args(["--parallel", "4"]));
-        run(Command::new("python3")
-            .arg(fixtures.join("peer.py"))
-            .arg(transport)
-            .arg(build.join("tests/stream_client_test"))
-            .env("PYTHONPATH", sdk.join("python")));
+        let mut python = Command::new("python3");
+        python.env("PYTHONPATH", sdk.join("python"));
+        if transport == "usb_ctrl" {
+            python.args(["-c", "from stream_sdk import Client, UsbCtrl"]);
+        } else {
+            python
+                .arg(fixtures.join("peer.py"))
+                .arg(transport)
+                .arg(build.join("tests/stream_client_test"));
+        }
+        run(&mut python);
     }
 }

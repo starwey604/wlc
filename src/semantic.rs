@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 use std::collections::{BTreeSet, HashMap};
 
 use miette::{Diagnostic, SourceSpan};
@@ -368,8 +369,9 @@ pub fn check_compatibility(
                 }
             }
         }
-        if let Some(current_symbol) = current.symbol_by_name(previous_symbol.name())
-            && current_symbol.id() != previous_symbol.id()
+        if let Some(current_symbol) = current
+            .symbol_by_name(previous_symbol.name())
+            .filter(|symbol| symbol.id() != previous_symbol.id())
         {
             errors.push(SemanticError::new(
                 current_symbol.span(),
@@ -456,9 +458,7 @@ fn lower_default(
     match (ty, &default.value) {
         (ResolvedType::Bool, Literal::Boolean(value)) => Some(FieldDefault::Bool(*value)),
         (ResolvedType::String, Literal::String(value)) => {
-            if let Some(max_length) = max_length
-                && value.len() > usize::from(max_length)
-            {
+            if let Some(max_length) = max_length.filter(|&max| value.len() > usize::from(max)) {
                 invalid(
                     errors,
                     format!(
@@ -675,12 +675,9 @@ fn check_message_compatibility(
             )),
             Some(_) => {}
         }
-        if let Some(current_field) = current
-            .fields
-            .iter()
-            .find(|field| field.name == previous_field.name)
-            && current_field.number != previous_field.number
-        {
+        if let Some(current_field) = current.fields.iter().find(|field| {
+            field.name == previous_field.name && field.number != previous_field.number
+        }) {
             errors.push(SemanticError::new(
                 current_field.span,
                 format!(

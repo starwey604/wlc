@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Validated local node capabilities, separate from message wire identities.
 use crate::{
     ast::{Cardinality, NodeDeclaration, NodeSettingValue, RouteKind, Schema, Span, Spanned},
@@ -378,9 +378,12 @@ pub fn analyze_nodes(ast: &Schema, model: &SemanticModel) -> Result<Vec<Node>, N
     }
     for node in &ast.nodes {
         for route in &node.routes {
-            if let Some((req, resp)) = &route.signature
-                && let Some((a, b)) = signatures.insert(&route.name.value, (req, resp))
-                && (a.value != req.value || b.value != resp.value)
+            let Some((req, resp)) = &route.signature else {
+                continue;
+            };
+            if signatures
+                .insert(&route.name.value, (req, resp))
+                .is_some_and(|(a, b)| a.value != req.value || b.value != resp.value)
             {
                 return Err(
                     error(format!("conflicting RPC signature `{}`", route.name.value))
@@ -526,8 +529,9 @@ fn analyze_node(
                 let req = message(model, &request.value)?;
                 let resp = message(model, &response.value)?;
                 for id in [req.id, resp.id] {
-                    if let Some(other) = rpc_ids.insert(id, route.name.value.clone())
-                        && other != route.name.value
+                    if let Some(other) = rpc_ids
+                        .insert(id, route.name.value.clone())
+                        .filter(|other| *other != route.name.value)
                     {
                         return Err(error(format!(
                             "RPC `{}` shares message ID {id} with `{other}`",

@@ -82,3 +82,5 @@ cargo test --locked
 ```
 
 The generated-C tests use the containing Wirelink checkout or a sibling `wirelink/` checkout. For a different layout, set `WIRELINK_SOURCE_DIR` to the Wirelink source root.
+
+[ISC License](LICENSE)

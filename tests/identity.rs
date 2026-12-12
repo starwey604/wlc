@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 use wlc::{analyze_schema, parse_schema, schema_identity};
 #[test]
 fn schema_identity_distinguishes_required_cardinality() {

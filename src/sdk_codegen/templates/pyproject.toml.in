@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: ISC
 [build-system]
 requires = ["scikit-build-core>=1.0,<2", "nanobind>=3.0,<4"]
 build-backend = "scikit_build_core.build"

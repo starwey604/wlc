@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 #include <{{ name }}/client.hpp>
 #include "values.hpp"
 #include "endpoint.h"

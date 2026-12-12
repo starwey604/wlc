@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /// A source location, using one-based line and column numbers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Span {

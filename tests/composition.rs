@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 use std::{fs, process::Command};
 use tempfile::tempdir;
 use wlc::{analyze_schema, generate_c, load_schema, parse_schema, schema_identity};

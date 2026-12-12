@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use std::fmt::Write;
 
 use super::{c_identifier, c_type, type_name};

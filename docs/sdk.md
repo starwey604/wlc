@@ -77,3 +77,5 @@ WIRELINK_ASTRIAL_SOURCE_DIR=/path/to/backend WLC_TEST_WIRELINK_PREFIX=/path/to/i
   cargo test --test sdk compiled_transport_sdks -- --ignored
 ```
 The test uses a UDP peer, a fresh PTY, and a nonexistent USB device selector.
+If the installation also provides `Wirelink::cpp_usb_ctrl`, the test builds
+the USB-control SDK and imports `Client` and `UsbCtrl` without a device.

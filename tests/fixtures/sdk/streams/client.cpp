@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 #include <stream/client.hpp>
 #ifdef TEST_udp
 #include <wirelink/udp.h>

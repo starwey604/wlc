@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use crate::semantic::MessageSymbol;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

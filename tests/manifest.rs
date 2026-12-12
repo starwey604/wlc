@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 use wlc::{
     ARTIFACT_DIGEST_ALGORITHM, CODEGEN_MANIFEST_FORMAT, COMPILER_VERSION, ManifestArtifact,
     analyze_schema, generate_codegen_manifest, parse_schema, schema_identity,

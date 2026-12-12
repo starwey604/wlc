@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Generate an owned C++20 / typed Python synchronous/asynchronous SDK project.
 use std::collections::BTreeMap;
 

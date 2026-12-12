@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 use std::collections::HashSet;
 
 use miette::{Diagnostic, SourceSpan};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Self-contained nodes over the allocation-free packet endpoint.
 use crate::{
     ManifestArtifact, SemanticModel,

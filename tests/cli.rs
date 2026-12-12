@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+mod common;
 use std::fs;
 
 use assert_cmd::Command;
@@ -52,6 +54,43 @@ fn compile_writes_named_c_artifacts() {
     assert!(manifest.contains("\"module\": \"motor_api\""));
     assert!(manifest.contains("\"node\": null"));
     assert!(manifest.contains("\"path\": \"motor_api.h\""));
+}
+
+#[test]
+fn probe_emits_msvc_safe_descriptors_measurement_and_node_layout() {
+    let output = tempdir().unwrap();
+    Command::cargo_bin("wlc")
+        .unwrap()
+        .arg("compile")
+        .arg(common::wirelink_root().join("tests/fixtures/static_endpoint/probe.wl"))
+        .args(["--node", "probe", "--out-dir"])
+        .arg(output.path())
+        .assert()
+        .success();
+
+    let source = fs::read_to_string(output.path().join("probe.c")).unwrap();
+    for member in ["tags", "chunks"] {
+        assert!(source.contains(&format!(
+            ".presence_offset = (uint16_t)sizeof(size_t), .offset = (uint16_t)offsetof(event_t, {member})"
+        )));
+    }
+    for offset in source.split("offsetof(").skip(1) {
+        assert!(!offset.split_once(')').unwrap().0.contains("[0]"));
+    }
+    for size in [
+        "wl_codec_vsize((uint64_t)v->bus_id)",
+        "wl_codec_vsize(v->payload.length)",
+    ] {
+        assert!(source.contains(&format!("n += (uint32_t)(1U + {size}")));
+    }
+
+    let header = fs::read_to_string(output.path().join("probe.h")).unwrap();
+    let (before, node) = header.split_once("struct probe_node {").unwrap();
+    assert!(before.ends_with(
+        "#ifdef _MSC_VER\n#pragma warning(push)\n#pragma warning(disable : 4324)\n#endif\n"
+    ));
+    let (_, after) = node.split_once("\n};\n").unwrap();
+    assert!(after.starts_with("#ifdef _MSC_VER\n#pragma warning(pop)\n#endif\n"));
 }
 
 #[test]

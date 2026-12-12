@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 /* Frozen original-A reader and tagged Chunk consumers, before early return.
  * Field-presence bookkeeping follows the 0.14 value-only required layout. */
 static wl_codec_status_t reference_getv(const uint8_t *in, size_t length, size_t *at,

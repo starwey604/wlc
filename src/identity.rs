@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 //! Stable, non-cryptographic identities for diagnostics and generated metadata.
 //!
 //! These identities describe an exact normalized semantic model. They are not

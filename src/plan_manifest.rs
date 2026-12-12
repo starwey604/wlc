@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Reviewable node resource plan, separate from artifact provenance.
 use crate::{
     SemanticModel,

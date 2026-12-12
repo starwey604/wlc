@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 mod common;
 use common::wirelink_root;
 use std::{fs, process::Command};

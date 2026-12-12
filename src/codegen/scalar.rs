@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Shared scalar expressions for direct, positional and disposable route codecs.
 use super::{c_type, descriptor::field_descriptor_data};
 use crate::{

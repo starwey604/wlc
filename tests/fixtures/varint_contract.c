@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 /* Generated-reader differential contract, including partial failure output. */
 #include <assert.h>
 #include <inttypes.h>

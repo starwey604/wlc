@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use std::{
     collections::{BTreeSet, HashMap},
     fmt::Write,
@@ -294,7 +294,8 @@ fn format_field_entry(
     } else if matches!(field.cardinality, Cardinality::BoundedRepeated(_))
         && field.max_length.is_some()
     {
-        format!("(uint16_t)(offsetof({ty}_t, {ident}[0].data) - offsetof({ty}_t, {ident}[0]))")
+        // Each inline element starts with size_t length followed by byte data.
+        "(uint16_t)sizeof(size_t)".to_owned()
     } else {
         "0U".to_owned()
     };

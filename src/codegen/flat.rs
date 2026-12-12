@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Required, owned fields: operate on the public struct, never a layout twin.
 use super::{
     MessageDirections, c_identifier, descriptor::field_descriptor_data, fixed, local,
@@ -69,7 +69,7 @@ pub(super) fn source(s: &mut String, p: &MessagePlan<'_>, dir: MessageDirections
                 }
                 encoding => super::scalar::encoded_size(encoding, &format!("v->{id}"), k.length),
             };
-            writeln!(s, "  n += {len};").unwrap();
+            writeln!(s, "  n += (uint32_t)({len});").unwrap();
         }
         s.push_str("#if SIZE_MAX < UINT32_MAX\n  if (n > SIZE_MAX) return WL_CODEC_ERR_OVERFLOW;\n#endif\n  *size = (size_t)n;\n  return WL_CODEC_OK;\n}\n");
         writeln!(s, "size_t {name}_encoded_size(const {name}_t *v) {{\n  size_t n;\n  return {name}_measure_fields(v, &n) == WL_CODEC_OK ? n : SIZE_MAX;\n}}\nwl_codec_status_t {name}_encode(const {name}_t *v, uint8_t *out, size_t capacity, size_t *length) {{\n  size_t n;\n  wl_codec_status_t status = {name}_measure_fields(v, &n);\n  if (status != WL_CODEC_OK) return status;\n  if (!out || !length) return WL_CODEC_ERR_INVALID_VALUE;\n  if (capacity < n) return WL_CODEC_ERR_CAPACITY;\n  uint8_t *cursor = out;").unwrap();

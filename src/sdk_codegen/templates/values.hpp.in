@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 // Generator-private owned conversions; never installed as a public header.
 #pragma once
 #include <{{ name }}/types.hpp>

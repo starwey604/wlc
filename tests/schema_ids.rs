@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 use proptest::prelude::*;
 use wlc::{
     analyze_schema,

@@ -172,3 +172,5 @@ cargo test --locked
 ```
 
 生成 C 代码的测试会使用包含 WLC 的 Wirelink 仓库，或与 WLC 同级的 `wirelink/` 仓库。目录布局不同时，请用 `WIRELINK_SOURCE_DIR` 指定 Wirelink 源码根目录。
+
+[ISC 许可证](LICENSE)

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 #pragma once
 #include <stddef.h>
 #include <wirelink/host/endpoint.h>

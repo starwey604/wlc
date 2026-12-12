@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Compiler-owned source templates. Schema values are data, never template source.
 use minijinja::{AutoEscape, Environment, UndefinedBehavior};
 use serde::Serialize;

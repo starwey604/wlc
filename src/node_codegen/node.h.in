@@ -29,6 +29,10 @@ typedef struct {
 {% endfor %}
 } {{ name }}_handlers_t;
 {% endif %}
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 struct {{ name }}_node {
   wl_node_t node;
   wl_packet_rx_meta_t rx_meta[{{ rx_slots }}U];
@@ -71,6 +75,9 @@ struct {{ name }}_node {
   uint8_t tx_wire[{{ capacity.tx_wire }}];
 {% endif %}
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 /* Explicit instance IDs must be nonzero. Rebind only after close completes. */
 {% for b in binds %}
 wl_err_t {{ name }}_bind{{ b.suffix }}({{ name }}_node_t *self{{ b.params }}{{ handler_params }});

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Compact, reviewed artifact snapshots. Not a wire-format compatibility test.
 use std::{fs, path::PathBuf};
 use wlc::{

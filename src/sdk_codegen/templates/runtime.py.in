@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: ISC
 """Private support copied into each generated SDK; no shared runtime wheel is needed."""
 from __future__ import annotations
 

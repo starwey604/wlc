@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use super::{MessageDirections, Symbols, c_identifier, plan::MessagePlan, type_name};
 
 pub(super) fn source(

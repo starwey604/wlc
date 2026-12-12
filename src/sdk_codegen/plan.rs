@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Shared, validated host binding facts. Wire layout remains the C generator's job.
 use std::collections::BTreeSet;
 

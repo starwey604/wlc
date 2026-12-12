@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Static, allocation-free C11 codec generation.
 use std::collections::HashMap;
 
@@ -88,8 +88,9 @@ pub(crate) fn node_codecs<'a>(
     let mut selected = HashMap::new();
     for node in nodes {
         for route in node.send_routes.iter().chain(&node.recv_routes) {
-            if let Some(existing) = selected.insert(route.message_id, route.codec)
-                && existing != route.codec
+            if selected
+                .insert(route.message_id, route.codec)
+                .is_some_and(|existing| existing != route.codec)
             {
                 return Err(CodegenError(format!(
                     "conflicting codec selection for message `{}`",
@@ -99,8 +100,9 @@ pub(crate) fn node_codecs<'a>(
         }
         for rpc in node.calls.iter().chain(&node.serves) {
             for id in [rpc.request_id, rpc.response_id] {
-                if let Some(existing) = selected.insert(id, CodecProfile::SchemaV1)
-                    && existing != CodecProfile::SchemaV1
+                if selected
+                    .insert(id, CodecProfile::SchemaV1)
+                    .is_some_and(|existing| existing != CodecProfile::SchemaV1)
                 {
                     return Err(CodegenError(
                         "RPC conflicts with ordinary positional codec".into(),
@@ -193,9 +195,10 @@ fn route_directions(
         let parent_dir = dirs.get(&message.id).copied().unwrap_or_default();
         if parent_dir.encode || parent_dir.decode {
             for field in &message.fields {
-                if let ResolvedType::Message { id, .. } = field.ty
-                    && let Some(child_dir) = dirs.get_mut(&id)
-                {
+                let ResolvedType::Message { id, .. } = field.ty else {
+                    continue;
+                };
+                if let Some(child_dir) = dirs.get_mut(&id) {
                     child_dir.encode |= parent_dir.encode;
                     child_dir.decode |= parent_dir.decode;
                 }

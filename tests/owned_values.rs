@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 mod common;
 use common::wirelink_root;
 use std::{fs, process::Command};

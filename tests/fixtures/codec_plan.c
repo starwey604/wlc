@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 #include <assert.h>
 #include "plan.c"
 static uint32_t random_state = UINT32_C(0xa50b391d);

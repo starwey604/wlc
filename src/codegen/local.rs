@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Private decoders for disposable route values. Callers discard partial output.
 use super::{c_identifier, fixed, flat, names, plan::MessagePlan, type_name};
 use crate::{

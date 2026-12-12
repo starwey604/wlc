@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 #include "release_smoke.h"
 #include <wirelink/packet_loopback.h>
 #include <stdio.h>

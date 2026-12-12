@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 static uint32_t random_state = UINT32_C(0x695f203d);
 static uint32_t next_random(void) {
   random_state ^= random_state << 13; random_state ^= random_state >> 17;

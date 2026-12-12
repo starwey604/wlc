@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Bindings share schema order and names; language-specific expressions are
 //! computed once per field, before any template sees them.
 use serde::Serialize;

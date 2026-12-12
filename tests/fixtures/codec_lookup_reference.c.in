@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 /* Frozen pre-cursor decoder: deliberately linear lookup, including nested
  * recursion. Targets lookup semantics and failure atomicity on stack scratch. */
 static wl_codec_status_t reference_decode(const wl_codec_desc_t *,

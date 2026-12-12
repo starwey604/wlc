@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! File-relative, static schema composition. There is one global ID/type namespace.
 use crate::{
     NodeError, ParseError, SemanticErrors,

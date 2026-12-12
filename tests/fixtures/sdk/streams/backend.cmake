@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: ISC
 # Supply the installed transport's backend, using the same build configuration.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(ASTRIAL_BUILD_USB ${TEST_USB})

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: ISC
 """Generated Wirelink SDK with synchronous and asyncio clients. Message data outlives the connection."""
 from __future__ import annotations
 

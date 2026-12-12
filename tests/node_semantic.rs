@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use std::fs;
 use wlc::node::{Framing, Handlers, SessionRole};
 use wlc::{analyze_nodes, analyze_schema, generate_node_c, parse_schema};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 //! Deterministic provenance manifests for generated artifacts.
 
 use crate::{

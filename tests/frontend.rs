@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 use wlc::{
     analyze_schema,
     ast::{Cardinality, Declaration, Literal},

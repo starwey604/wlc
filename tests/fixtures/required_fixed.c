@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 #include <assert.h>
 #include <limits.h>
 #include "required_fixed.c"

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: ISC */
 #include "endpoint.h"
 #include "{{ name }}.h"
 #include <string.h>

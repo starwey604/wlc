@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use crate::semantic::ResolvedType;
 
 pub(crate) fn wire_type(ty: &ResolvedType, is_packed: bool) -> u8 {

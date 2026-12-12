@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Wire encoding and owned-storage capabilities, independent of RPC guarantees.
 use std::collections::{BTreeMap, BTreeSet};
 

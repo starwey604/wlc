@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 message CanFrame @id(110) {
   uint16 bus_id @id(1);
   bytes<8> payload @id(2);

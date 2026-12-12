@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
@@ -28,7 +28,7 @@ pub(super) fn emit_source(
     symbols: &Symbols,
 ) -> String {
     let mut source = format!(
-        "/* SPDX-License-Identifier: Apache-2.0 */\n#include \"{module}.h\"\n#include <stddef.h>\n#include <string.h>\n\n"
+        "/* SPDX-License-Identifier: ISC */\n#include \"{module}.h\"\n#include <stddef.h>\n#include <string.h>\n\n"
     );
 
     let plans: Vec<MessagePlan<'_>> = messages

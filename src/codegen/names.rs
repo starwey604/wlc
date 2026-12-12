@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use super::CodegenError;
 use crate::semantic::{MessageSymbol, ResolvedType, SemanticModel, Symbol};
 use heck::{ToShoutySnakeCase, ToSnakeCase};
@@ -57,9 +57,10 @@ pub(crate) fn ordered_messages(model: &SemanticModel) -> Result<Vec<&MessageSymb
             return;
         }
         for field in &message.fields {
-            if let ResolvedType::Message { name, .. } = &field.ty
-                && let Some(child) = messages.get(name.as_str())
-            {
+            let ResolvedType::Message { name, .. } = &field.ty else {
+                continue;
+            };
+            if let Some(child) = messages.get(name.as_str()) {
                 visit(child, messages, emitted, ordered);
             }
         }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 use std::path::{Path, PathBuf};
 
 /// Integration tests support both a nested compiler (CI) and sibling checkouts.

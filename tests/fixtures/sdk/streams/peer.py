@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: ISC
 """Exercise the compiled C++ and Python SDKs against the same local peer."""
 import asyncio
 import os

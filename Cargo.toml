@@ -2,6 +2,12 @@
 name = "wlc"
 version = "1.0.0"
 edition = "2024"
+rust-version = "1.85"
+license = "ISC"
+description = "Schema compiler generating allocation-free ISO C11 codecs/nodes and C++20/Python SDKs for Wirelink"
+repository = "https://github.com/starwey604/wlc"
+homepage = "https://docs.silkenkite.ink/wirelink/"
+readme = "README.md"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }

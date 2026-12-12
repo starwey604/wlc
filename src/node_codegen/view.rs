@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! C names, layout and signatures for one validated node.
 use super::{has_tx, message, rx_routes, shortcut};
 use crate::{

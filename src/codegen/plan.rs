@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: ISC
 //! Compiler-side facts only. No new wire policy or generated runtime metadata.
 use std::collections::HashMap;
 

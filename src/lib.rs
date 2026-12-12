@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 //! Wirelink schema parsing and validation.
 
 pub mod ast;
