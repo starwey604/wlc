@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{BINDING_API_VERSION, plan::Plan};
+use super::plan::Plan;
 use std::collections::BTreeMap;
 
 pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
@@ -31,19 +31,8 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         ),
     };
     #[derive(serde::Serialize)]
-    struct BuildInfo<'a> {
-        format: &'static str,
-        namespace: &'a str,
-        endpoint_contract: u16,
-    }
-    let build_info = crate::manifest::pretty_json(&BuildInfo {
-        format: "wirelink-sdk-build-v3",
-        namespace: name,
-        endpoint_contract: 1,
-    });
-    #[derive(serde::Serialize)]
     struct Package<'a> {
-        build_info: String,
+        wirelink_version: String,
         send: Option<String>,
         recv: Option<String>,
         transport: &'a str,
@@ -60,10 +49,9 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         version: &'a str,
         upper: String,
         distribution: &'a str,
-        binding_api: u32,
     }
     let context = Package {
-        build_info,
+        wirelink_version: format!("{}.{}.0", crate::WIRELINK_MAJOR, crate::WIRELINK_MIN_MINOR),
         send: plan
             .node
             .send_routes
@@ -88,7 +76,6 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         version: &plan.options.package_version,
         upper,
         distribution: &distribution,
-        binding_api: BINDING_API_VERSION,
     };
     for (path, template) in [
         ("CMakeLists.txt".into(), "CMakeLists.txt.in"),
@@ -105,7 +92,6 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
     struct SdkInfo<'a> {
         format: &'static str,
         transport: &'static str,
-        binding_api: u32,
         namespace: &'a str,
         python_package: &'a str,
         distribution: &'a str,
@@ -116,7 +102,6 @@ pub(super) fn emit(plan: &Plan<'_>, files: &mut BTreeMap<String, String>) {
         crate::manifest::pretty_json(&SdkInfo {
             format: "wirelink-sdk-v1",
             transport: transport.name(),
-            binding_api: BINDING_API_VERSION,
             namespace: name,
             python_package: &plan.package,
             distribution: &distribution,

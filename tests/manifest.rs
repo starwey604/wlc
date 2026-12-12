@@ -1,6 +1,6 @@
 use wlc::{
-    ARTIFACT_DIGEST_ALGORITHM, CODEGEN_CONTRACT, CODEGEN_MANIFEST_FORMAT, COMPILER_VERSION,
-    ManifestArtifact, analyze_schema, generate_codegen_manifest, parse_schema, schema_identity,
+    ARTIFACT_DIGEST_ALGORITHM, CODEGEN_MANIFEST_FORMAT, COMPILER_VERSION, ManifestArtifact,
+    analyze_schema, generate_codegen_manifest, parse_schema, schema_identity,
 };
 
 fn schema(source: &str) -> wlc::SemanticModel {
@@ -34,7 +34,9 @@ fn manifest_is_order_independent_and_records_exact_provenance() {
     assert_eq!(first, second);
     assert!(first.starts_with(&format!("{{\n  \"format\": \"{CODEGEN_MANIFEST_FORMAT}\"")));
     assert!(first.contains(&format!("\"version\": \"{COMPILER_VERSION}\"")));
-    assert!(first.contains(&format!("\"codegen_contract\": {CODEGEN_CONTRACT}")));
+    let metadata: serde_json::Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(metadata["wirelink_major"], wlc::WIRELINK_MAJOR);
+    assert_eq!(metadata["wirelink_min_minor"], wlc::WIRELINK_MIN_MINOR);
     assert!(first.contains(&format!(
         "\"schema\": \"0x{:016x}\"",
         schema_identity(&schema)

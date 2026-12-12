@@ -18,9 +18,6 @@ mod plan;
 mod python;
 mod view;
 
-/// Host source API revision, independent of the generated-code contract.
-pub const BINDING_API_VERSION: u32 = 4;
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
 #[value(rename_all = "snake_case")]
 pub enum SdkTransport {
@@ -127,7 +124,7 @@ pub fn generate_sdk(
     python::emit(&plan, &view, &mut files);
     package::emit(&plan, &mut files);
     files.insert("wlc-sdk-name.txt".into(), format!("{name}\n"));
-    let manifest = manifest(schema, node, name, &files, &generation.codecs);
+    let manifest = manifest(schema, &client, name, &files, &generation.codecs);
     files.insert("wlc-sdk-manifest.json".into(), manifest);
     Ok(GeneratedSdk { files })
 }

@@ -110,7 +110,6 @@ enum Command {
         #[command(flatten)]
         selection: Selection,
     },
-    CodegenContract,
     ModuleName {
         schema: PathBuf,
     },
@@ -142,7 +141,8 @@ fn previous(
 
 #[derive(serde::Serialize)]
 struct Inspection {
-    codegen_contract: u16,
+    wirelink_major: u16,
+    wirelink_min_minor: u16,
     module: String,
     dependencies: BTreeSet<PathBuf>,
     node_count: usize,
@@ -168,7 +168,6 @@ fn write_files(output: &Path, files: std::collections::BTreeMap<String, String>)
 }
 fn main() -> Result<()> {
     match Arguments::parse().command {
-        Command::CodegenContract => println!("{}", wlc::CODEGEN_CONTRACT),
         Command::ModuleName { schema } => {
             let name = stem(&schema);
             if name.is_empty() {
@@ -218,7 +217,8 @@ fn main() -> Result<()> {
             wlc::node_codegen::validate_selection(&model, &nodes, &module)
                 .map_err(|e| loaded.node_report(e))?;
             let info = Inspection {
-                codegen_contract: wlc::CODEGEN_CONTRACT,
+                wirelink_major: wlc::WIRELINK_MAJOR,
+                wirelink_min_minor: wlc::WIRELINK_MIN_MINOR,
                 module,
                 dependencies: loaded
                     .dependencies
@@ -262,7 +262,7 @@ fn main() -> Result<()> {
                 }
             }
             write_files(&out_dir, generated.files)?;
-            println!("generated current C contract in {}", out_dir.display());
+            println!("generated C in {}", out_dir.display());
         }
         Command::Identity { schema } => {
             let (loaded, model) = load(&schema)?;

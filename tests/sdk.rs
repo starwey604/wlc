@@ -56,7 +56,7 @@ fn project_is_deterministic_and_emits_one_external_client_node() {
     for include in ["<wirelink/node.h>", "<stdalign.h>", "<wirelink/version.h>"] {
         assert!(preamble.contains(include));
     }
-    assert!(preamble.contains("#if WIRELINK_CODEGEN_CONTRACT"));
+    assert!(preamble.contains("#if WIRELINK_VERSION_MAJOR"));
     assert!(!declarations.contains("#include"));
     let (global, _) = generated.files["src/native.hpp"]
         .split_once("namespace device::wlc_native")
@@ -135,6 +135,12 @@ fn stream_only_clients_select_their_layout_and_default_handler() {
                 generated.files.contains_key("licenses/asio.txt"),
                 transport == Serial
             );
+            let outer: serde_json::Value =
+                serde_json::from_str(&generated.files["wlc-sdk-manifest.json"]).unwrap();
+            let inner: serde_json::Value =
+                serde_json::from_str(&generated.files["generated/device_manifest.json"]).unwrap();
+            assert!(inner["identity"]["node"].is_string());
+            assert_eq!(outer["identity"], inner["identity"]);
             let source = &generated.files["generated/device.c"];
             assert!(!source.contains("app_handler"));
             assert_eq!(source.contains("WL_NODE_COBS_CRC16"), transport == Serial);
@@ -313,7 +319,7 @@ fn cpp_values_round_trip_through_the_real_c_codec() {
             r#"
 import sys, types
 native = types.ModuleType("device_sdk._native")
-native.core_version, native.codegen_contract, native.binding_api = "test", "1", 4
+native.core_version = "test"
 sys.modules[native.__name__] = native
 from device_sdk import CanBatch, CanFrame, Mode
 frame = CanFrame(42, b"abc")

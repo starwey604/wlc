@@ -208,7 +208,8 @@ fn route_directions(
 #[derive(serde::Serialize)]
 pub(crate) struct HeaderSections {
     guard: String,
-    contract: u16,
+    wirelink_major: u16,
+    wirelink_min_minor: u16,
     float32: bool,
     float64: bool,
     pub(crate) nodes: bool,
@@ -308,7 +309,8 @@ fn emit_c(
     (
         HeaderSections {
             guard,
-            contract: crate::CODEGEN_CONTRACT,
+            wirelink_major: crate::WIRELINK_MAJOR,
+            wirelink_min_minor: crate::WIRELINK_MIN_MINOR,
             nodes: false,
             float32: uses_float32,
             float64: uses_float64,

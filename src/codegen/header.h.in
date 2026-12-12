@@ -19,8 +19,8 @@
 {% endif %}
 #include <wirelink/version.h>
 
-#if WIRELINK_CODEGEN_CONTRACT != {{ contract }}
-#error "WLC requires generated-code contract {{ contract }}"
+#if WIRELINK_VERSION_MAJOR != {{ wirelink_major }} || WIRELINK_VERSION_MINOR < {{ wirelink_min_minor }}
+#error "Generated code requires Wirelink {{ wirelink_major }}.x (minimum {{ wirelink_major }}.{{ wirelink_min_minor }}.0)"
 #endif
 {% if float32 or float64 %}
 

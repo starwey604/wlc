@@ -154,7 +154,7 @@ fn inspect_combines_previous_and_current_inputs_and_applies_selection() {
     assert_eq!(
         info,
         serde_json::json!({
-            "module":"motor_api","codegen_contract":wlc::CODEGEN_CONTRACT,
+            "module":"motor_api","wirelink_major":1,"wirelink_min_minor":0,
             "node_count":2,"framings":["length16_crc16"],"dependencies":paths
         })
     );

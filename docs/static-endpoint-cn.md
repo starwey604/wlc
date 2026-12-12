@@ -28,7 +28,7 @@ node device {
 
 `compile` 和 `plan` 都可通过 `--framing`、`--rx-slots` 和 `--rx-unit-align` 覆盖所选节点的对应设置。生成的 RX 槽按 `rx_wire_max + 1` 预留哨兵字节后，向上取整到 `rx_unit_align` 的倍数。缓冲区首地址对齐由单独的宏 `WL_NODE_BUFFER_ALIGN` 控制，默认为 4 字节。
 
-使用 生成契约为 1 的 WLC 与 Wirelink。RPC 固定使用 Schema-v1；普通消息可使用 `codec = positional_v1` 或 `@codec(positional_v1)`。节点路由要求有界类型，存储严格按所选 `call` / `serve` / `send` 角色裁剪。
+RPC 固定使用 Schema-v1；普通消息可使用 `codec = positional_v1` 或 `@codec(positional_v1)`。节点路由要求有界类型，存储严格按所选 `call` / `serve` / `send` 角色裁剪。
 
 当消息含有 `bytes<N>` 且 Core 支持直接解码时，生成的 Node 将数据直接写入传给回调的局部对象；嵌套字段、RPC 请求和响应同样适用。畸形报文不会让应用收到半解码的值。公开消息解码函数的失败语义不变。
 

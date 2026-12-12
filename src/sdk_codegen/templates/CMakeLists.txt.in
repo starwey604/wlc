@@ -4,19 +4,14 @@ project({{ cmake_package }} VERSION {{ cmake_version }} LANGUAGES C CXX)
 include(CTest)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
-find_package(Wirelink CONFIG REQUIRED COMPONENTS {{ components }})
+find_package(Wirelink {{ wirelink_version }} CONFIG REQUIRED COMPONENTS {{ components }})
 foreach(dependency cpp_host platform)
   if(NOT TARGET Wirelink::${dependency})
-    message(FATAL_ERROR "Install Wirelink with CPP_BINDINGS and PLATFORM enabled")
+    message(FATAL_ERROR "Install Wirelink with WIRELINK_BUILD_CPP_BINDINGS=ON")
   endif()
 endforeach()
 
-# Checked-in C artifacts make the source distribution independent of a WLC
-# checkout/compiler. Check the generated-code contract before
-# compiling any generated C.
-set(WIRELINK_WLC_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/generated/{{ name }}_manifest.json")
-set(WIRELINK_WLC_EXPECTED_CONTRACT "${WIRELINK_WLC_CODEGEN_CONTRACT}")
-include("${Wirelink_DIR}/WirelinkWlcVerifyManifest.cmake")
+wirelink_wlc_verify_manifest("${CMAKE_CURRENT_SOURCE_DIR}/generated/{{ name }}_manifest.json")
 
 add_library({{ name }}_client STATIC src/client.cpp src/endpoint.c generated/{{ name }}.c)
 add_library({{ cmake_package }}::client ALIAS {{ name }}_client)
@@ -29,10 +24,6 @@ target_include_directories({{ name }}_client PUBLIC
   $<INSTALL_INTERFACE:include>
   PRIVATE generated)
 target_link_libraries({{ name }}_client PUBLIC {{ libraries }} PRIVATE Wirelink::platform)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
-  [=[{{ build_info }}]=])
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
-  DESTINATION ${CMAKE_INSTALL_DATADIR}/{{ name }} COMPONENT development)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options({{ name }}_client PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -46,7 +37,7 @@ configure_package_config_file(cmake/{{ cmake_package }}Config.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}Config.cmake"
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/{{ cmake_package }})
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}ConfigVersion.cmake"
-  VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+  VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}Config.cmake"
   "${CMAKE_CURRENT_BINARY_DIR}/{{ cmake_package }}ConfigVersion.cmake"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/{{ cmake_package }} COMPONENT development)
@@ -73,8 +64,6 @@ if({{ upper }}_BUILD_PYTHON)
   endif()
   install(TARGETS {{ name }}_native LIBRARY DESTINATION {{ py_package }} COMPONENT python
     RUNTIME DESTINATION {{ py_package }} COMPONENT python)
-  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wlc-sdk-build.json"
-    DESTINATION {{ py_package }} COMPONENT python)
 endif()
 
 if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")

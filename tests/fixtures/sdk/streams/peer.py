@@ -160,7 +160,7 @@ async def async_session(options, disconnect, remote=True):
         assert await asyncio.wait_for(exhausted, .75) is None
 
 
-assert sdk.binding_api == 4
+assert sdk.core_version.startswith("1.")
 if transport == "usb_bulk":
     subprocess.run([executable, "-"], check=True, timeout=5)
     for invalid in [dict(vid=0), dict(pid=65536), dict(interface_number=-1),

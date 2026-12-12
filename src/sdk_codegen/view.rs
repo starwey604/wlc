@@ -17,8 +17,6 @@ pub(super) struct SdkView<'a> {
     class: &'static str,
     connector: &'static str,
     version_literal: String,
-    binding_api: u32,
-    contract: u16,
     has_bounded_arrays: bool,
     messages: Vec<Message>,
     enums: Vec<Enumeration>,
@@ -128,8 +126,6 @@ impl<'a> SdkView<'a> {
                 super::SdkTransport::UsbBulk => "wirelink::connect_usb_bulk",
             },
             version_literal: python_string(&plan.options.package_version),
-            binding_api: super::BINDING_API_VERSION,
-            contract: crate::CODEGEN_CONTRACT,
             has_bounded_arrays: plan
                 .messages
                 .iter()

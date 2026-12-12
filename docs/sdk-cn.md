@@ -5,18 +5,18 @@
 从同一 `.wl` 文件生成可安装的 C++20 客户端和带类型提示的 Python 同步/异步包：
 
 ```sh
-wlc sdk device.wl --node host --name device --package-version 0.0.99 --out-dir sdk
+wlc sdk device.wl --node host --name device --package-version 1.0.0 --out-dir sdk
 cmake -S sdk -B build/sdk -DCMAKE_PREFIX_PATH=/path/to/wirelink-install
 cmake --build build/sdk --parallel
 ```
 
-构建使用生成契约 1、SDK 源码 API 版本 4 的 WLC 与 Wirelink。SDK 包版本由作者指定。若有多个客户端节点须传 `--node`；无显式节点时可从顶层 `rpc` 合成客户端。生成器为目标节点生成静态处理器客户端，通过 `<node>_bind_instance` 绑定所选传输，并按调用绑定完成回调。
+使用[版本兼容](codegen-cn.md#版本兼容性)的 WLC 与 Wirelink。SDK 包版本由作者指定。若有多个客户端节点须传 `--node`；无显式节点时可从顶层 `rpc` 合成客户端。生成器为目标节点生成静态处理器客户端，通过 `<node>_bind_instance` 绑定所选传输，并按调用绑定完成回调。
 
 ## 构建原生库或 Python wheel
 
 安装 Wirelink 时启用 `WIRELINK_BUILD_CPP_BINDINGS=ON`。CMake 会启用 host runtime、UDP 适配器、platform 和位置无关代码。生成源码包内含已生成的 C 代码，编译无需 Rust/WLC。CMake 默认 `<NAME>_BUILD_PYTHON=OFF`，wheel 打包会自动启用；原生测试受 `BUILD_TESTING` 控制。具体包命令见生成目录 README；完整可运行 C 服务端与 Python 测试见 [Calculator 指南](https://github.com/starwey604/wirelink/blob/main/examples/06_bindings/GUIDE.md)。
 
-CMake 将 `<name>_manifest.json` 中的生成契约与已安装的 Wirelink 包比对。`wlc-sdk-build.json` 以 `wirelink-sdk-build-v3` 格式记录端点契约。修改 WLC 内置模板后须重建编译器再重新生成。`--overwrite` 仅替换生成清单内的文件，应用测试与指南请放在生成清单之外。
+CMake 根据 `generated/<name>_manifest.json` 检查已安装的 Wirelink 主版本和最低次版本。该清单与 `wlc-sdk-manifest.json` 记录的都是适配传输和处理器后的客户端节点标识。修改 WLC 内置模板后须重建编译器再重新生成。`--overwrite` 仅替换生成清单内的文件，应用测试与指南请放在生成清单之外。
 
 ## 共用原生 owner，保存结果
 

@@ -1,7 +1,7 @@
 # {{ cmake_package }}
 
 Generated C++20 / Python 3.10+ SDK for `{{ name }}`, version `{{ version }}`.
-The source API is binding revision {{ binding_api }}. It supports managed,
+It supports managed,
 synchronous and asynchronous RPC and ordinary messages over `{{ transport }}`. Stateless nodes open local I/O immediately.
 For a node with `lease_ms`, connect waits for a peer lease. Set
 `{{ class }}(..., connect_timeout=0.5)` to limit that wait to half a second;
@@ -43,7 +43,7 @@ Use a different SDK name for each independently distributed schema package.
 
 ## SDK maintainers
 
-Build and install Wirelink with the same generated-code contract. Set
+Build and install Wirelink {{ wirelink_version }} or a later release of the same major. Set
 `WIRELINK_BUILD_CPP_BINDINGS=ON` and `BUILD_SHARED_LIBS=OFF` to build static
 native dependencies with position-independent code.{{ build_note }}
 The SDK source distribution includes the generated C.
@@ -63,12 +63,8 @@ python -m build --outdir dist \
 The optional Python extension uses `{{ upper }}_BUILD_PYTHON=ON` (enabled by the
 Python build frontend); native C++ builds default to OFF. `BUILD_TESTING` loads
 hand-maintained `tests/CMakeLists.txt` when present.
-`share/{{ name }}/wlc-sdk-build.json`, or the package-local wheel file, records
-`wirelink-sdk-build-v3` and endpoint contract `1`.
-
-CMake checks the generated-code contract in the included node manifest against
-the installed Wirelink package. A local
-Linux wheel still needs a supported manylinux build/repair before broad release.
+CMake checks the included node manifest against the installed Wirelink version.
+A local Linux wheel still needs a supported manylinux build/repair before broad release.
 No package is published by generation or building. License notices for bundled
 native dependencies are included; retain them when distributing wheels.
 

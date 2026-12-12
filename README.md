@@ -8,7 +8,7 @@
 
 ## 一、 构建 WLC 与命令行速查
 
-WLC 和 Wirelink 当前的开发版本为 `0.0.99`，生成 C 的兼容性由独立的生成契约 `1` 决定。在 Wirelink 仓库根目录构建编译器并生成代码。
+WLC 1.0.0 生成的 C 代码要求 Wirelink 1.x，最低为 1.0.0。详见[版本兼容性](docs/codegen-cn.md#版本兼容性)。在 Wirelink 仓库根目录构建编译器并生成代码。
 
 ```sh
 cargo build --release --locked --manifest-path wlc/Cargo.toml
@@ -38,7 +38,8 @@ wlc compile examples/01_rpc/calculator.wl --all-nodes --out-dir build/loopback
 | `wlc validate app.wl [--previous old.wl]` | 校验语法、ID 唯一性、节点路由及可选的向后兼容演进规则 |
 | `wlc plan app.wl [--node <name> \| --all-nodes]` | 打印字段编码规划、节点各方向路由及编译期计算出的帧长上限 |
 | `wlc dependencies app.wl` | 输出包含所有传递 `import` 在内的 `.wl` 依赖文件路径列表 |
-| `wlc codegen-contract` | 输出生成 C 所需的契约整数 |
+| `wlc --version` | 查看编译器版本 |
+| `wlc inspect app.wl --all-nodes` | 查看生成代码所需的 Wirelink 版本、模块、依赖和分帧方式 |
 | `wlc identity app.wl` | 输出确定性的 Schema 身份摘要 |
 
 ---

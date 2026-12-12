@@ -2,9 +2,10 @@
   "format": "wirelink-codegen-manifest-v2",
   "compiler": {
     "name": "wlc",
-    "version": "0.0.99",
-    "codegen_contract": 1
+    "version": "1.0.0"
   },
+  "wirelink_major": 1,
+  "wirelink_min_minor": 0,
   "module": "business",
   "identity": {
     "algorithm": "fnv1a64-v1",
@@ -62,8 +63,8 @@
     },
     {
       "path": "business.h",
-      "size": 22629,
-      "digest": "0xc6d58c6705407866"
+      "size": 22670,
+      "digest": "0xb5c5d38152e29dee"
     }
   ]
 }

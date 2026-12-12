@@ -28,7 +28,7 @@ node device {
 
 Use `--framing`, `--rx-slots`, and `--rx-unit-align` with either `compile` or `plan` to override those settings on the selected nodes. Each generated RX slot reserves a sentinel byte and rounds `rx_wire_max + 1` up to a multiple of `rx_unit_align`. The separate C macro `WL_NODE_BUFFER_ALIGN` controls buffer base alignment and defaults to 4 bytes.
 
-Use WLC and Wirelink with codegen contract 1. RPC routes always use Schema-v1; ordinary messages may select `positional_v1` per node or per route. Node routes require bounded types, and TX storage is pruned by declared `call` / `serve` / `send` roles.
+RPC routes always use Schema-v1; ordinary messages may select `positional_v1` per node or per route. Node routes require bounded types, and TX storage is pruned by declared `call` / `serve` / `send` roles.
 
 For messages containing `bytes<N>`, the generated Node decodes into the callback’s local value when the core supports it. This also applies to nested fields and RPC requests and responses. A malformed payload never reaches the application as a partially decoded value. The public message decoder keeps its existing failure behavior.
 

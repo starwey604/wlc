@@ -65,8 +65,6 @@ nb::tuple write_array(const std::vector<T>& values, Write write) {
 
 NB_MODULE(_native, module) {
   module.attr("core_version") = WIRELINK_VERSION_STRING;
-  module.attr("codegen_contract") = "{{ contract }}";
-  module.attr("binding_api") = {{ binding_api }};
 {% include "error.cpp.in" %}
   module.def("closed_error", [] { return wirelink::Error::local(WL_ERR_NOT_INITIALIZED); });
   module.def("queue_full_error", [] { return wirelink::Error::local(WL_ERR_QUEUE_FULL); });

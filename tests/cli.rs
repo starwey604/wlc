@@ -4,16 +4,6 @@ use assert_cmd::Command;
 use tempfile::tempdir;
 
 #[test]
-fn codegen_contract_is_queryable_without_a_schema() {
-    Command::cargo_bin("wlc")
-        .unwrap()
-        .arg("codegen-contract")
-        .assert()
-        .success()
-        .stdout(format!("{}\n", wlc::CODEGEN_CONTRACT));
-}
-
-#[test]
 fn version_reports_the_package_release() {
     let output = Command::cargo_bin("wlc")
         .unwrap()
@@ -223,7 +213,7 @@ fn compile_manifest_is_reproducible_across_output_directories() {
 }
 
 #[test]
-fn release_smoke_fixture_uses_the_current_endpoint_contract() {
+fn release_smoke_fixture_requires_compatible_headers() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let directory = tempdir().unwrap();
     Command::cargo_bin("wlc")
@@ -234,9 +224,9 @@ fn release_smoke_fixture_uses_the_current_endpoint_contract() {
         .arg(directory.path())
         .assert()
         .success();
-    let manifest: String =
-        fs::read_to_string(directory.path().join("release_smoke_manifest.json")).unwrap();
-    assert!(manifest.contains(&format!("\"codegen_contract\": {}", wlc::CODEGEN_CONTRACT)));
+    let header = fs::read_to_string(directory.path().join("release_smoke.h")).unwrap();
+    assert!(header.contains("#if WIRELINK_VERSION_MAJOR != 1 || WIRELINK_VERSION_MINOR < 0"));
+    assert!(header.contains("Generated code requires Wirelink 1.x (minimum 1.0.0)"));
     for name in ["release_smoke.h", "release_smoke.c"] {
         assert!(directory.path().join(name).is_file(), "missing {name}");
     }

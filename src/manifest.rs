@@ -13,8 +13,10 @@ use crate::{
     semantic::{ResolvedType, SemanticModel, Symbol},
 };
 
-/// Compatibility between generated C and the Wirelink headers.
-pub const CODEGEN_CONTRACT: u16 = 1;
+/// Wirelink major required by generated C.
+pub const WIRELINK_MAJOR: u16 = 1;
+/// Raise only when generated code needs an API introduced in a later minor.
+pub const WIRELINK_MIN_MINOR: u16 = 0;
 /// Stable JSON manifest format identifier.
 pub const CODEGEN_MANIFEST_FORMAT: &str = "wirelink-codegen-manifest-v2";
 /// Diagnostic, non-cryptographic artifact digest algorithm.
@@ -39,7 +41,6 @@ pub struct ManifestArtifact<'a> {
 struct Compiler {
     name: &'static str,
     version: &'static str,
-    codegen_contract: u16,
 }
 #[derive(Serialize)]
 struct Identity {
@@ -66,6 +67,8 @@ struct BoundedField<'a> {
 struct CodegenManifest<'a> {
     format: &'static str,
     compiler: Compiler,
+    wirelink_major: u16,
+    wirelink_min_minor: u16,
     module: &'a str,
     identity: Identity,
     codec_formats: BTreeMap<String, String>,
@@ -236,8 +239,9 @@ fn serialize_manifest(
         compiler: Compiler {
             name: COMPILER_NAME,
             version: COMPILER_VERSION,
-            codegen_contract: CODEGEN_CONTRACT,
         },
+        wirelink_major: WIRELINK_MAJOR,
+        wirelink_min_minor: WIRELINK_MIN_MINOR,
         module,
         identity: Identity {
             algorithm: crate::IDENTITY_ALGORITHM,

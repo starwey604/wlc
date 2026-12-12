@@ -1,16 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
-- Use `wlc inspect schema.wl --all-nodes` to get the module, codegen contract,
+- Use Wirelink SemVer requirements in generated headers, manifests and SDKs.
+  Regenerate pre-1.0 artifacts and rebuild consumers. SDK manifests now identify
+  the same client node after transport and handler selection.
+
+- Use `wlc inspect schema.wl --all-nodes` to get the module, required Wirelink version,
   transitive inputs, selected node count and framings as JSON without generating C.
   It accepts the same selection, override and compatibility flags as `compile`.
 - Diagnostics now label the original imported file. Manifests and node plans use
   pretty-printed JSON; the generated C and wire identities are unchanged.
 
-## 0.0.99
+## Pre-1.0 development
 
-- SDK binding API 4 generates UDP, serial or USB bulk clients with ordinary
+- Generate UDP, serial or USB bulk clients with ordinary
   send/receive routes alongside RPC. Each receive route retains 64 owned values;
   sync readers and async iterators wake on data or close.
 
@@ -18,9 +22,7 @@
   synchronous binding entry points, and shared `wl_node_*` lifecycle operations.
 - Generate UDP SDKs with separate receive and send limits.
 
-- Generate C for the endpoint API and report integer codegen contract 1 in the
-  CLI and v2 manifest, independently of the compiler version.
-- Generate SDKs that check the installed core's codegen contract.
+- Generate C for the endpoint API and SDKs that check the installed core.
 - Run compiler and generated C tests on stable Rust in CI.
 
 ## 0.14.0
@@ -32,13 +34,13 @@
 - Generate static handlers, embedded native/COBS/length16 I/O, role-sized
   storage, recoverable backpressure and safe half-frame shutdown. Keep explicit
   dynamic/external options and explicit-time RPC for host SDKs.
-- Upgrade generated-code contract to 0.14 and SDK packages to paired core 0.14.0.
+- Upgrade SDK packages to paired core 0.14.0.
   Reject ambiguous client selection and C symbol/member collisions.
 
 ## 0.13.0
 
 - Qualify release archives against the current Wirelink kernel: profile-v2
-  RPC smoke, codegen contract 0.13, binding API 3, exact source-pair provenance
+  RPC smoke, exact source-pair provenance
   and installed consumers on all five platforms. Share the CI/release API
   baseline and Rust 1.96.1 toolchain. Add non-publishing rehearsals and immutable
   promotion of successful bundles; reject replacement of different public assets.
@@ -82,7 +84,7 @@
 
 - Remove the Rust `RpcEndpointPlan::client_result_union` API. Plans expose pure
   `validate_client_results` validation; the C runtime backend emits owned-result
-  unions from the same validated plan. Generated C and codegen contract stay unchanged.
+  unions from the same validated plan. Generated C stays unchanged.
 
 - Preserve underscores in RPC layout configuration prefixes so CMake OFF also
   applies to keyword-escaped runtime names such as `switch_`. Validate the whole
@@ -94,15 +96,14 @@
 - Make WLC RPC ELF layout default ON with global/module OFF controls, independent
   function input sections, module/function placement hooks and optional linker
   grouping. Add native SDK build metadata; changing a prebuilt SDK's layout
-  requires rebuilding its archive/wheel. Preserve codegen 0.12, SDK binding API 2
-  and schema/binding/wire identities.
+  requires rebuilding its archive/wheel. Preserve schema/binding/wire identities.
 - Supply Zephyr UART IRQ memory attributes from the platform build, removing
   the generic adapter's ESP-IDF header and SoC dependency.
 
 - Emit runtime-local canonical Schema-v1 fingerprints for small scalar managed
   replay requests from the shared field/key plan, keeping the ordinary encoder
   output unchanged. Skip a duplicate pump readiness query; preserve checked
-  service/backpressure paths, complex-message hashing and contract 0.12.
+  service/backpressure paths, and complex-message hashing.
 
 - Keep route/method codec selection local to its top-level message. Generate
   separate tagged descriptors when a nested child also uses positional-v1,
@@ -111,9 +112,9 @@
 
 - Remove private codec copies for non-RPC messages and the unused private
   fingerprint/validated-measure path. Replay continues to hash canonical public
-  Schema-v1 values. Preserve contract 0.12 and regenerate checked-in artifacts.
+  Schema-v1 values. Regenerate checked-in artifacts.
 
-- Require matched core/codegen contract 0.12. Generate managed tagged and
+- Generate managed tagged and
   positional-v1 directly from borrowed field plans and explicit symbol policy;
   delete private model cloning and generated-source rewriting. Add strict
   positional bitmap/scalar/packed readers, direct small scalar shapes, owned
@@ -124,8 +125,7 @@
   groups. Retain replay by default and prune canonical helpers for correlate
   methods in matched codec/profile generation. Keep stable response/TX storage
   and generation-scoped deferred tokens for every execution. Move mapped peer
-  observation after successful business/metadata validation. Require contract
-  0.11 in P3; P4 adds positional execution under contract 0.12.
+  observation after successful business/metadata validation. P4 adds positional execution.
 
 - Share TLV traversal and primitive readers for owned decoding; write managed replies
   into their final typed fields and encode scalar owned values without temporary views.
@@ -135,7 +135,7 @@
   Decode managed replies directly once; mapped replies decode once into owned
   scratch before correlation. Completion and retained access copy/borrow values.
   Remove client raw response pools and repeat decoding APIs; require bounded
-  client responses and regenerate SDK provenance for contract 0.10.
+  client responses and regenerate SDK provenance.
 
 - Add explicit codec/RPC resource plans and the `plan` JSON command. Parse and
   validate static `guarantee`/`codec` choices; keep implicit tagged/replay bytes

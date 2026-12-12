@@ -2,13 +2,14 @@
 
 [中文](codegen-cn.md) · [Typed nodes](static-endpoint.md) · [SDK](sdk.md)
 
-Use WLC and Wirelink with codegen contract 1. Messages, RPCs, and node roles live in a single `.wl` schema:
+Messages, RPCs, and node roles live in a single `.wl` schema:
 
 ```sh
 wlc validate device.wl [--previous old.wl]
 wlc compile device.wl --out-dir generated-codec                # pure codec when schema has no nodes
 wlc compile device.wl --node server --out-dir generated-server # single node role
 wlc compile device.wl --all-nodes --out-dir generated-loopback # in-process loopback
+wlc inspect device.wl --node server
 wlc plan device.wl --node server
 wlc identity device.wl
 wlc dependencies device.wl
@@ -29,8 +30,14 @@ Imports resolve relative to the importing schema. `dependencies` prints canonica
 
 Use `validate --previous previous.wl` or `compile --previous previous.wl` to check schema evolution compatibility. `identity` prints exact schema/node hashes, and `plan` reports node routes, frame bounds, storage sizing, and codec plans for diagnostics.
 
+## Version compatibility
+
+WLC 1.0.0 generates C for Wirelink 1.x, starting at 1.0.0. CMake checks the compiler major with `wlc --version`. Both `inspect` and the manifest report `wirelink_major` and `wirelink_min_minor`. The headers enforce the same requirement: equal major, at least the specified minor. A newer WLC only raises the minimum when its output needs a newer API.
+
+Use `find_package(Wirelink 1.0.0 CONFIG REQUIRED)` for same-major source compatibility (`SameMajorVersion`). Prefer static embedding and rebuild consumers on upgrade; swapping shared libraries across minor versions has no binary ABI guarantee. The 1.x wire format remains stable for compatible schemas, codecs and framing.
+
 ## Integrate generation into CMake
 
-Wirelink provides `wirelink_wlc_generate(TARGET ... SCHEMA ... [NODE name | ALL_NODES] [PREVIOUS old.wl])` for node targets and `wirelink_wlc_generate_codec(TARGET ... SCHEMA ...)` for codec-only targets. Set `WIRELINK_WLC_EXECUTABLE` to a local WLC binary with codegen contract 1; transitive imports are tracked as build dependencies. See [development checks](https://github.com/starwey604/wirelink/blob/main/docs/development.md).
+Wirelink provides `wirelink_wlc_generate(TARGET ... SCHEMA ... [NODE name | ALL_NODES] [PREVIOUS old.wl])` for both nodes and standalone codecs. A schema without nodes generates only codecs. Set `WIRELINK_WLC_EXECUTABLE` to select a local compiler; transitive imports are tracked as build dependencies. See [development checks](https://github.com/starwey604/wirelink/blob/main/docs/development.md).
 
 Use a dedicated output directory per deployment so stale generated ABI files are never mixed. Rebuild WLC after changing codegen templates before regenerating C or SDK outputs, and validate generated code with wire vectors, malformed inputs, and compiled C consumers.

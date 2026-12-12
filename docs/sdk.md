@@ -5,12 +5,12 @@
 Generate an installable C++20 client and typed Python sync/async package from a single `.wl` schema:
 
 ```sh
-wlc sdk device.wl --node host --name device --package-version 0.0.99 --out-dir sdk
+wlc sdk device.wl --node host --name device --package-version 1.0.0 --out-dir sdk
 cmake -S sdk -B build/sdk -DCMAKE_PREFIX_PATH=/path/to/wirelink-install
 cmake --build build/sdk --parallel
 ```
 
-Build with WLC and Wirelink that use codegen contract 1 and SDK binding source API 4. The SDK package version is chosen by its author. Pass `--node` when multiple nodes declare client routes; if no explicit client node exists, `wlc sdk` synthesizes one from top-level `rpc` declarations. The generator generates a static-handler client, supplies per-call completions, and binds the selected transport with `<node>_bind_instance`.
+Use [compatible WLC and Wirelink versions](codegen.md#version-compatibility). The SDK author chooses the package version independently. Pass `--node` when multiple nodes declare client routes; if no explicit client node exists, `wlc sdk` synthesizes one from top-level `rpc` declarations. WLC generates a static-handler client, supplies per-call completions, and binds the selected transport with `<node>_bind_instance`.
 
 ## Choose a transport and message routes
 
@@ -47,7 +47,7 @@ Pass `-DCMAKE_PROJECT_DeviceSdk_INCLUDE=/absolute/path/to/backend.cmake` to
 CMake (or `-Ccmake.define.CMAKE_PROJECT_DeviceSdk_INCLUDE=/absolute/path/to/backend.cmake`
 to the Python build frontend). Build static backends for wheels.
 
-CMake checks the codegen contract in `<name>_manifest.json` against the installed Wirelink package. `wlc-sdk-build.json` records the endpoint contract in the `wirelink-sdk-build-v3` format. Rebuild WLC after changing compiled-in templates before regenerating. `--overwrite` replaces generated files only; keep custom tests and guides outside that inventory.
+CMake checks the Wirelink major and minimum minor from `generated/<name>_manifest.json` against the installed package. Both this manifest and `wlc-sdk-manifest.json` identify the client after transport and handler selection. Rebuild WLC after changing compiled-in templates before regenerating. `--overwrite` replaces generated files only; keep custom tests and guides outside that inventory.
 
 ## Share the native owner, retain results
 

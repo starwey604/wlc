@@ -13,8 +13,6 @@ from ._runtime import ({{ class }}, WirelinkError, ClosedError, RpcTimeoutError,
 
 __version__ = {{ version_literal }}
 core_version: str = _native.core_version
-codegen_contract: str = _native.codegen_contract
-binding_api: int = _native.binding_api
 {% for e in enums %}
 
 
@@ -78,7 +76,7 @@ class {{ msg.ty }}:
 __all__ = [
     "Client", "AsyncClient", "{{ class }}", "WirelinkError", "ClosedError", "RpcTimeoutError", "CancelledError",
     "RejectedError", "QueueFullError", "TransportError", "CodecError", "InvalidArgumentError",
-    "core_version", "codegen_contract", "binding_api", "__version__",
+    "core_version", "__version__",
 {% for e in enums %}
     "{{ e.name }}",
 {% endfor %}
