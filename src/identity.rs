@@ -107,6 +107,10 @@ pub fn node_identity(model: &Node) -> u64 {
             hash.string(rpc.handler.as_deref().unwrap_or(""));
         }
     }
+    if model.tx_reply_slots != 3 {
+        hash.string("tx_reply_slots");
+        hash.u8(model.tx_reply_slots);
+    }
     if model.tx_msg_slots != 1 {
         hash.string("tx_msg_slots");
         hash.u8(model.tx_msg_slots);

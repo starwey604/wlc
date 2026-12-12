@@ -2,6 +2,10 @@
 
 ## 1.0.0
 
+- Generate RX metadata at the selected depth and TX records only for declared
+  roles. Use `tx_reply_slots = 1;` for serialized RPC servers (default: 3).
+  Regenerate nodes and SDKs together with the matching Wirelink runtime.
+
 - Use Wirelink SemVer requirements in generated headers, manifests and SDKs.
   Regenerate pre-1.0 artifacts and rebuild consumers. SDK manifests now identify
   the same client node after transport and handler selection.

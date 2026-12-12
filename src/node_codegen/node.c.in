@@ -64,12 +64,13 @@ static wl_err_t {{ name }}_bind_impl({{ name }}_node_t *self, uint32_t instance,
   const wl_node_layout_t layout = {
     .instance = instance, .has_tx = {{ 1 if tx else 0 }}, .rx_slots = {{ rx_slots }}U,
     .route = {{ name ~ "_route" if has_route else "NULL" }}, .user = {{ "user" if dynamic else "NULL" }},
+    .rx_meta = self->rx_meta,
     .rx_storage = &self->rx[0][0], .rx_storage_size = sizeof(self->rx),
     .rx_frame_max = {{ upper }}_RX_FRAME_MAX, .tx_frame_max = {{ upper }}_TX_FRAME_MAX,
     .rx_wire_max = {{ upper }}_RX_WIRE_MAX, .tx_wire_max = {{ upper }}_TX_WIRE_MAX,
 {% if lease_ms %}
     .session = &self->session,
-    .session_config = { .role = WL_SESSION_{{ role }}, .lease_ms = {{ lease_ms }}U,
+    .session_config = { .ops = &wl_endpoint_session_ops, .role = WL_SESSION_{{ role }}, .lease_ms = {{ lease_ms }}U,
       .on_open = {{ open_hook }}, .on_close = {{ close_hook }}, .session_user = {{ "user" if dynamic else "self" }} },
 {% endif %}
 {% if rx_routes %}
@@ -89,11 +90,20 @@ static wl_err_t {{ name }}_bind_impl({{ name }}_node_t *self, uint32_t instance,
     .stream_tx_wire = {self->tx_wire, sizeof(self->tx_wire)},
 {% endif %}
     .storage = {
+{% if calls %}
+      .client = &self->client,
+{% endif %}
+{% if tx_slots %}
+      .tx = self->tx_meta, .tx_capacity = sizeof(self->tx_meta) / sizeof(self->tx_meta[0]),
+{% endif %}
+{% if serves %}
+      .reply_slots = {{ tx_reply_slots }}U,
+{% endif %}
 {% for slot in storage %}
-          .{{ slot.field }} = {{ slot.pointer }}, .{{ slot.stride_field }} = {{ slot.stride }}U,
+      .{{ slot.field }} = {{ slot.pointer }}, .{{ slot.stride_field }} = {{ slot.stride }}U,
 {% endfor %}
 {% if multi_message %}
-          .message_slots = {{ tx_msg_slots }}U,
+      .message_slots = {{ tx_msg_slots }}U,
 {% endif %}
     }
   };

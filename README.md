@@ -89,6 +89,8 @@ node sensor {
 | **`framing`** | `native` | 默认面向带包边界链路（如 UDP）；UART 串口选 `cobs_crc16`；受控可靠字节流选 `length16`；需要校验长度和帧体的 SPI/DMA 块选 `length16_crc16` |
 | **`codec`** | `schema_v1` | 默认 TLV 编码（支持增删 optional 字段平滑演进）；普通消息可选零 Tag 开销的 `positional_v1`（RPC 固定使用 `schema_v1`） |
 | **`handlers`** | `static` | 默认直接链接同名静态 C 函数（首参为 `<node>_node_t *`）；需运行时动态传回调表时选 `dynamic`（首参为 `void *user`） |
+| `rx_slots` | `2` | `2`、`4` 或 `8`；每槽各有一块接收缓冲和一条长度、序号记录 |
+| `tx_reply_slots` | `3` | `1` 或 `3`；所有 `serve` 路由共用。没有 `serve` 时不分配回复缓冲或元数据 |
 | `tx_msg_slots` | `1` | `1`、`2` 或 `4`；所有普通发送路由共用，只有声明 `send` 的节点才分配消息缓冲 |
 | `msg_policy` | `block` | 满槽时返回背压；`overwrite` 改为替换最早排队的普通消息，不覆盖驱动仍持有的帧 |
 | `tx_priority` | `fifo` | `rpc_first` 优先提交排队的 RPC 请求和回复，同类仍按入队顺序；会话控制始终优先 |
@@ -100,7 +102,9 @@ node sensor {
 | **`session_role`** | 从 RPC 方向推断 | 只有 `call` 时为 `client`，只有 `serve` 时为 `server`；两者都有或都没有时必须显式指定。 |
 | **`on_session_open`、`on_session_close`** | 静态服务端默认 `<node>_on_session_close`；其他钩子可省略 | 静态节点可指定 C 函数名；动态节点在 `<node>_handlers_t` 中传回调，不在 schema 中指定函数名。 |
 
-`wlc compile` 和 `wlc plan` 的 `--tx-msg-slots`、`--msg-policy`、`--tx-priority`、`--max-payload`、`--max-route-id` 会覆盖所选节点的同名配置。例如，用 `wlc plan bus.wl --all-nodes --max-payload 8` 检查所有角色能否装入 8 字节负载。CMake 两个生成入口使用对应的大写参数，如 `MAX_PAYLOAD 8`。
+串行请求或半双工链路可设置 `tx_reply_slots = 1;`。上一个回复未发送完毕时，下一个请求留在 RX 队列中，暂不调用业务处理函数。与默认配置相比，省去两条发送记录和两个回复缓冲（每槽步长为 256 B 时，仅缓冲就节省 512 B）。只有声明 `call` 的节点才有 4 条出站调用记录。
+
+`wlc compile`、`wlc plan` 和 `wlc inspect` 的 `--tx-reply-slots`、`--tx-msg-slots`、`--msg-policy`、`--tx-priority`、`--max-payload`、`--max-route-id` 会覆盖所选节点的同名配置。例如，用 `wlc plan bus.wl --all-nodes --max-payload 8` 检查所有角色能否装入 8 字节负载。CMake 两个生成入口使用对应的大写参数，如 `TX_REPLY_SLOTS 1`。计划和生成清单仅在非默认值时列出 `tx_reply_slots`。
 
 会话设置只在声明 `lease_ms` 时可用。例如 `node host { lease_ms = 500; call Read; }` 会生成带租约的客户端。Python SDK 的 `Udp(..., connect_timeout=0.5)` 将握手等待限制为半秒，默认 `None` 由租期决定。
 

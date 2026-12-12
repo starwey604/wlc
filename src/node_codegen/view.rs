@@ -22,6 +22,8 @@ pub(super) struct NodeView<'a> {
     rpc_first: bool,
     rx_slots: u8,
     tx_msg_slots: u8,
+    tx_reply_slots: u8,
+    tx_slots: Option<String>,
     request_stride: u64,
     reply_stride: u64,
     message_stride: u64,
@@ -164,6 +166,22 @@ impl<'a> NodeView<'a> {
         };
         let request_stride = capacity.request.next_multiple_of(4);
         let reply_stride = capacity.reply.next_multiple_of(4);
+        let replies = if n.serves.is_empty() {
+            0
+        } else {
+            n.tx_reply_slots
+        };
+        let messages = if n.send_routes.is_empty() {
+            0
+        } else {
+            n.tx_msg_slots
+        };
+        let tx_slots = match (n.calls.is_empty(), replies + messages) {
+            (true, 0) => None,
+            (true, count) => Some(format!("{count}U")),
+            (false, 0) => Some("WL_ENDPOINT_CALLS".into()),
+            (false, count) => Some(format!("WL_ENDPOINT_CALLS + {count}U")),
+        };
         let multi_message = n.tx_msg_slots > 1 && !n.send_routes.is_empty();
         let message_stride = if multi_message {
             capacity.message.next_multiple_of(4)
@@ -221,6 +239,8 @@ impl<'a> NodeView<'a> {
             rpc_first: n.tx_priority == TxPriority::RpcFirst,
             rx_slots: n.rx_slots,
             tx_msg_slots: n.tx_msg_slots,
+            tx_reply_slots: replies,
+            tx_slots,
             request_stride,
             reply_stride,
             message_stride,

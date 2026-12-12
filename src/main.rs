@@ -8,7 +8,7 @@ use std::{
 };
 use wlc::node::{
     Framing, MsgPolicy, Node, NodeError, TxPriority, parse_max_payload, parse_max_route_id,
-    parse_rx_slots, parse_rx_unit_align, parse_tx_msg_slots, select_nodes,
+    parse_rx_slots, parse_rx_unit_align, parse_tx_msg_slots, parse_tx_reply_slots, select_nodes,
 };
 #[derive(Parser)]
 #[command(
@@ -36,6 +36,9 @@ struct Selection {
     rx_unit_align: Option<u16>,
     #[arg(long, value_parser = parse_tx_msg_slots)]
     tx_msg_slots: Option<u8>,
+    /// Override the reply pool depth on nodes that serve RPCs.
+    #[arg(long, value_parser = parse_tx_reply_slots, value_name = "1|3")]
+    tx_reply_slots: Option<u8>,
     #[arg(long, value_enum)]
     msg_policy: Option<MsgPolicy>,
     #[arg(long, value_enum)]
@@ -50,6 +53,7 @@ impl Selection {
         let mut nodes = select_nodes(all, self.node.as_deref(), self.all_nodes)?;
         for node in &mut nodes {
             node.apply_overrides(self.framing, self.rx_slots, self.rx_unit_align);
+            node.tx_reply_slots = self.tx_reply_slots.unwrap_or(node.tx_reply_slots);
             node.tx_msg_slots = self.tx_msg_slots.unwrap_or(node.tx_msg_slots);
             node.msg_policy = self.msg_policy.unwrap_or(node.msg_policy);
             node.tx_priority = self.tx_priority.unwrap_or(node.tx_priority);

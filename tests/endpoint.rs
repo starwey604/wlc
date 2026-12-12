@@ -99,6 +99,7 @@ fn node_dma_storage_layout_compiles_in_c_and_cpp() {
                 "-Wextra",
                 "-Wpedantic",
                 "-Werror",
+                "-fshort-enums",
                 "-DWL_NODE_BUFFER_ALIGN=32U",
                 "-fsyntax-only",
                 "-I",
@@ -226,6 +227,8 @@ fn compile_and_plan_use_overrides_on_selected_nodes() {
         "8",
         "--rx-unit-align",
         "64",
+        "--tx-reply-slots",
+        "1",
         "--tx-msg-slots",
         "4",
         "--msg-policy",
@@ -258,14 +261,18 @@ fn compile_and_plan_use_overrides_on_selected_nodes() {
     assert!(header.contains("#define FIRST_RX_WIRE_MAX 64U"));
     assert!(header.contains("#define FIRST_RX_UNIT_SIZE 128U"));
     assert!(header.contains("rx[8U][FIRST_RX_UNIT_SIZE]"));
+    assert!(header.contains("rx_meta[8U]"));
+    assert!(!header.contains("tx_meta["));
+    assert!(!header.contains("wl_endpoint_client_t"));
     let source = fs::read_to_string(dir.path().join("demo.c")).unwrap();
     assert!(source.contains(".rx_unit_size = FIRST_RX_UNIT_SIZE"));
+    run("inspect", &["--all-nodes"]);
     let plan = run("plan", &["--all-nodes"]);
     let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
     let nodes = plan["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 2);
     let expected = serde_json::json!({"framing":"native", "rx_slots":8, "rx_unit_align":64, "rx_unit_size":128,
-        "tx_msg_slots":4, "msg_policy":"overwrite", "tx_priority":"rpc_first", "max_payload":60, "max_route_id":1});
+        "tx_reply_slots":1, "tx_msg_slots":4, "msg_policy":"overwrite", "tx_priority":"rpc_first", "max_payload":60, "max_route_id":1});
     for node in nodes {
         for (field, value) in expected.as_object().unwrap() {
             assert_eq!(&node[field], value, "{field}");
@@ -274,6 +281,7 @@ fn compile_and_plan_use_overrides_on_selected_nodes() {
     for (flag, value) in [
         ("--framing", "serial"),
         ("--rx-slots", "3"),
+        ("--tx-reply-slots", "2"),
         ("--tx-msg-slots", "3"),
         ("--msg-policy", "drop"),
         ("--tx-priority", "newest"),
@@ -670,6 +678,21 @@ fn route_table_merges_session_ops_and_is_sorted_by_id() {
 }
 
 #[test]
+fn server_allocates_only_configured_replies() {
+    for (option, count) in [("", 3), ("tx_reply_slots=1;", 1)] {
+        let generated = generate(&format!(
+            "{SCHEMA} node demo {{ lease_ms=30; serve Execute(Request)->Response; {option} }}"
+        ));
+        let header = &generated.files["demo.h"];
+        assert!(!header.contains("wl_endpoint_client_t"));
+        assert!(!header.contains("requests["));
+        assert!(!header.contains("message["));
+        assert!(header.contains(&format!("replies[{count}U]")));
+        assert!(header.contains(&format!("tx_meta[{count}U]")));
+    }
+}
+
+#[test]
 fn transport_options_change_only_configured_identity_and_metadata() {
     let run = |settings: &str| {
         let ast = parse_schema(&format!("{SCHEMA} node demo {{ send Tick; {settings} }}")).unwrap();
@@ -682,6 +705,7 @@ fn transport_options_change_only_configured_identity_and_metadata() {
     };
     let (default_id, default) = run("");
     for (key, value) in [
+        ("tx_reply_slots", "1"),
         ("tx_msg_slots", "2"),
         ("msg_policy", "overwrite"),
         ("tx_priority", "rpc_first"),

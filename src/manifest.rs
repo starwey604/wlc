@@ -103,6 +103,8 @@ pub(crate) struct NodeManifestEntry<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     tx_msg_slots: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    tx_reply_slots: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     msg_policy: Option<MsgPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tx_priority: Option<TxPriority>,
@@ -131,6 +133,7 @@ impl<'a> NodeManifestEntry<'a> {
             rx_unit_align: (n.rx_unit_align > 1).then_some(n.rx_unit_align),
             lease_ms: (n.lease_ms > 0).then_some(n.lease_ms),
             session_role: n.session_role,
+            tx_reply_slots: (n.tx_reply_slots != 3).then_some(n.tx_reply_slots),
             tx_msg_slots: (n.tx_msg_slots != 1).then_some(n.tx_msg_slots),
             msg_policy: (n.msg_policy != MsgPolicy::Block).then_some(n.msg_policy),
             tx_priority: (n.tx_priority != TxPriority::Fifo).then_some(n.tx_priority),

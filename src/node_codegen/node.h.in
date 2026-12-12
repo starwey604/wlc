@@ -31,6 +31,13 @@ typedef struct {
 {% endif %}
 struct {{ name }}_node {
   wl_node_t node;
+  wl_packet_rx_meta_t rx_meta[{{ rx_slots }}U];
+{% if calls %}
+  wl_endpoint_client_t client;
+{% endif %}
+{% if tx_slots %}
+  wl_endpoint_tx_t tx_meta[{{ tx_slots }}];
+{% endif %}
 {% if lease_ms %}
   wl_endpoint_session_t session;
 {% endif %}
@@ -43,7 +50,7 @@ struct {{ name }}_node {
     {{ r.response }}_t {{ r.name }};
 {% endfor %}
   } reply;
-  alignas(WL_NODE_BUFFER_ALIGN) uint8_t replies[WL_ENDPOINT_REPLIES][{{ reply_stride }}];
+  alignas(WL_NODE_BUFFER_ALIGN) uint8_t replies[{{ tx_reply_slots }}U][{{ reply_stride }}];
 {% endif %}
 {% if calls %}
   alignas(WL_NODE_BUFFER_ALIGN) uint8_t requests[WL_ENDPOINT_CALLS][{{ request_stride }}];

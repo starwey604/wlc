@@ -83,6 +83,7 @@ pub struct Node {
     pub rx_slots: u8,
     pub rx_unit_align: u16,
     pub tx_msg_slots: u8,
+    pub tx_reply_slots: u8,
     pub msg_policy: MsgPolicy,
     pub tx_priority: TxPriority,
     pub max_payload: u16,
@@ -105,6 +106,9 @@ pub(crate) struct Capacity {
 }
 impl Node {
     pub(crate) fn capacities(&self, model: &SemanticModel) -> Result<Capacity, NodeError> {
+        if !matches!(self.tx_reply_slots, 1 | 3) {
+            return Err(error("tx_reply_slots must be 1 or 3"));
+        }
         if !matches!(self.tx_msg_slots, 1 | 2 | 4)
             || !(1..=2048).contains(&self.max_payload)
             || self.max_route_id == 0
@@ -195,6 +199,7 @@ impl Node {
             rx_slots: 2,
             rx_unit_align: 1,
             tx_msg_slots: 1,
+            tx_reply_slots: 3,
             msg_policy: MsgPolicy::Block,
             tx_priority: TxPriority::Fifo,
             max_payload: 2048,
@@ -284,6 +289,15 @@ fn tx_msg_slots(n: Option<u64>) -> Result<u8, NodeError> {
 }
 pub fn parse_tx_msg_slots(value: &str) -> Result<u8, NodeError> {
     tx_msg_slots(value.parse().ok())
+}
+fn tx_reply_slots(n: Option<u64>) -> Result<u8, NodeError> {
+    match n {
+        Some(n @ (1 | 3)) => Ok(n as u8),
+        _ => Err(error("tx_reply_slots must be 1 or 3")),
+    }
+}
+pub fn parse_tx_reply_slots(value: &str) -> Result<u8, NodeError> {
+    tx_reply_slots(value.parse().ok())
 }
 fn max_payload(n: Option<u64>) -> Result<u16, NodeError> {
     match n {
@@ -433,6 +447,7 @@ fn analyze_node(
             "msg_policy" => node.msg_policy = MsgPolicy::parse(word()?).map_err(at)?,
             "tx_priority" => node.tx_priority = TxPriority::parse(word()?).map_err(at)?,
             "session_role" => node.session_role = Some(SessionRole::parse(word()?).map_err(at)?),
+            "tx_reply_slots" => node.tx_reply_slots = tx_reply_slots(number).map_err(at)?,
             "tx_msg_slots" => node.tx_msg_slots = tx_msg_slots(number).map_err(at)?,
             "max_payload" => node.max_payload = max_payload(number).map_err(at)?,
             "max_route_id" => node.max_route_id = max_route_id(number).map_err(at)?,

@@ -12,7 +12,7 @@ fn nodes(tail: &str) -> Result<Vec<wlc::Node>, String> {
 fn defaults_and_explicit_configuration_have_the_same_model() {
     let a = nodes("rpc Add(Req)->Resp; node sensor { send Tick; recv Tick; call Add; serve Add; }")
         .unwrap();
-    let b=nodes("node sensor { serve Add(Req)->Resp; call Add; recv Tick @codec(schema_v1); send Tick; rx_slots=2; rx_unit_align=1; tx_msg_slots=1; msg_policy=block; tx_priority=fifo; max_payload=2048; max_route_id=65535; timeout_ms=500; framing=native; codec=schema_v1; handlers=static; }").unwrap();
+    let b=nodes("node sensor { serve Add(Req)->Resp; call Add; recv Tick @codec(schema_v1); send Tick; rx_slots=2; rx_unit_align=1; tx_msg_slots=1; tx_reply_slots=3; msg_policy=block; tx_priority=fifo; max_payload=2048; max_route_id=65535; timeout_ms=500; framing=native; codec=schema_v1; handlers=static; }").unwrap();
     assert_eq!(a, b);
     assert_eq!((a[0].lease_ms, a[0].session_role), (0, None));
     assert_eq!(a[0].framing, Framing::Native);
@@ -46,6 +46,7 @@ fn invalid_nodes_fail_before_generation() {
     for tail in [
         "node n { framing=magic; }",
         "node n { tx_msg_slots=3; }",
+        "node n { tx_reply_slots=2; }",
         "node n { msg_policy=drop; }",
         "node n { tx_priority=newest; }",
         "node n { max_payload=0; }",
