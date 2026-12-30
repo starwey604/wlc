@@ -68,10 +68,10 @@ pub fn load_schema(path: &Path) -> Result<LoadedSchema> {
     for mut file in files.into_values() {
         if composed {
             for r in &file.reserved_ids {
-                namespace.reserve(r).map_err(&report)?;
+                namespace.reserve(r).map_err(report)?;
             }
             for d in &file.declarations {
-                namespace.declare(d).map_err(&report)?;
+                namespace.declare(d).map_err(report)?;
             }
         }
         schema.declarations.append(&mut file.declarations);
