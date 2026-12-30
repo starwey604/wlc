@@ -1,0 +1,304 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.0.0-alpha.1; required when dry_run is false)
+        type: string
+      wirelink_ref:
+        description: Wirelink branch or ref for verification (defaults to the paired commit)
+        type: string
+      dry_run:
+        description: Build, verify, and upload bundle artifact without publishing a GitHub Release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wlc-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify version, format, clippy, and tests
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: starwey604/wirelink
+          ref: ${{ inputs.wirelink_ref || 'adf3fe93884ba7593b1ccf7af580a523b89dce98' }}
+          path: wirelink
+      - uses: actions/checkout@v7
+        with:
+          path: wirelink/wlc
+
+      - name: Resolve and validate release version
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          python3 - <<'PY'
+          import os, re, tomllib
+          from pathlib import Path
+
+          cargo = tomllib.loads(Path("wirelink/wlc/Cargo.toml").read_text(encoding="utf-8"))
+          version = cargo["package"]["version"]
+          event_name = os.environ["EVENT_NAME"]
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          should_publish = (event_name == "push") or (not dry_run)
+
+          if event_name == "push":
+              tag = os.environ["REF_NAME"]
+          else:
+              tag = os.environ.get("INPUT_TAG", "").strip() or f"v{version}"
+
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?", tag):
+              raise SystemExit(f"Invalid release tag format: {tag!r}")
+
+          expected_tag = f"v{version}"
+          if tag != expected_tag:
+              raise SystemExit(
+                  f"Tag {tag!r} does not match Cargo.toml package.version {version!r} (expected {expected_tag!r})"
+              )
+
+          prerelease = "-" in version
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"prerelease={'true' if prerelease else 'false'}\n")
+              out.write(f"should_publish={'true' if should_publish else 'false'}\n")
+          print(f"Verified version={version} tag={tag} prerelease={prerelease} should_publish={should_publish}")
+          PY
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+
+      - name: Check compiler and generated C
+        working-directory: wirelink/wlc
+        run: |
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+          cargo +stable test --locked
+
+  build:
+    name: Build ${{ matrix.asset }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            asset: wlc-linux-x86_64-musl
+            archive: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: wlc-linux-aarch64-musl
+            archive: tar.gz
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            asset: wlc-windows-x86_64
+            archive: zip
+          - os: macos-15
+            target: aarch64-apple-darwin
+            asset: wlc-macos-aarch64
+            archive: tar.gz
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+
+      - name: Install stable Rust target
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install musl tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+
+      - name: Build release binary
+        run: cargo +stable build --locked --release --target ${{ matrix.target }}
+
+      - name: Verify static linkage (Linux musl)
+        if: runner.os == 'Linux'
+        run: |
+          bin="target/${{ matrix.target }}/release/wlc"
+          info="$(file "$bin")"
+          echo "$info"
+          case "$info" in
+            *static*) ;;
+            *) echo "Expected static Linux musl binary, got: $info" >&2; exit 1 ;;
+          esac
+
+      - name: Package and smoke test archive
+        env:
+          ASSET: ${{ matrix.asset }}
+          ARCHIVE: ${{ matrix.archive }}
+          TARGET: ${{ matrix.target }}
+          EXPECTED_VERSION: ${{ needs.verify.outputs.version }}
+          IS_WINDOWS: ${{ runner.os == 'Windows' }}
+        run: |
+          python - <<'PY'
+          import json, os, shutil, subprocess, tarfile, tempfile, zipfile
+          from pathlib import Path
+
+          asset = os.environ["ASSET"]
+          archive_ext = os.environ["ARCHIVE"]
+          target = os.environ["TARGET"]
+          expected_version = os.environ["EXPECTED_VERSION"]
+          is_windows = os.environ["IS_WINDOWS"] == "true"
+          exe_name = "wlc.exe" if is_windows else "wlc"
+
+          binary = Path("target") / target / "release" / exe_name
+          if not binary.is_file():
+              raise SystemExit(f"Missing built binary: {binary}")
+
+          stage = Path("stage")
+          if stage.exists():
+              shutil.rmtree(stage)
+          stage.mkdir(parents=True)
+
+          shutil.copy2(binary, stage / exe_name)
+          for doc in ("LICENSE", "README.md", "README-en.md"):
+              src = Path(doc)
+              if src.is_file():
+                  shutil.copy2(src, stage / doc)
+
+          dist = Path("dist")
+          dist.mkdir(exist_ok=True)
+          archive_path = dist / f"{asset}.{archive_ext}"
+
+          if archive_ext == "tar.gz":
+              with tarfile.open(archive_path, "w:gz") as tf:
+                  for item in sorted(stage.iterdir()):
+                      tf.add(item, arcname=item.name)
+          elif archive_ext == "zip":
+              with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  for item in sorted(stage.iterdir()):
+                      zf.write(item, arcname=item.name)
+          else:
+              raise SystemExit(f"Unsupported archive format: {archive_ext}")
+
+          # Extract and smoke test the archived binary.
+          with tempfile.TemporaryDirectory() as tmp:
+              extract_dir = Path(tmp) / "extracted"
+              extract_dir.mkdir()
+              if archive_ext == "tar.gz":
+                  with tarfile.open(archive_path, "r:gz") as tf:
+                      tf.extractall(extract_dir, filter="data")
+              else:
+                  with zipfile.ZipFile(archive_path, "r") as zf:
+                      zf.extractall(extract_dir)
+
+              wlc_bin = extract_dir / exe_name
+              if not is_windows:
+                  wlc_bin.chmod(0o755)
+
+              ver_out = subprocess.check_output([str(wlc_bin), "--version"], text=True).strip()
+              expected_line = f"wlc {expected_version}"
+              if ver_out != expected_line:
+                  raise SystemExit(f"Version mismatch: got {ver_out!r}, expected {expected_line!r}")
+
+              inspect_out = subprocess.check_output(
+                  [str(wlc_bin), "inspect", "tests/fixtures/release_smoke.wl", "--all-nodes"],
+                  text=True,
+              )
+              inspect_data = json.loads(inspect_out)
+              if inspect_data.get("module") != "release_smoke":
+                  raise SystemExit(f"Unexpected inspect output: {inspect_data}")
+
+              compile_dir = Path(tmp) / "compiled"
+              subprocess.check_call(
+                  [
+                      str(wlc_bin),
+                      "compile",
+                      "tests/fixtures/release_smoke.wl",
+                      "--all-nodes",
+                      "--out-dir",
+                      str(compile_dir),
+                  ]
+              )
+              for expected_file in ("release_smoke.h", "release_smoke.c", "release_smoke_manifest.json"):
+                  if not (compile_dir / expected_file).is_file():
+                      raise SystemExit(f"Missing compiled output: {expected_file}")
+
+          print(f"Packed and verified {archive_path} ({archive_path.stat().st_size} bytes)")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Assemble and publish release
+    needs: [verify, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wlc-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate and verify SHA256SUMS
+        working-directory: dist
+        run: |
+          ls -la
+          LC_ALL=C sha256sum wlc-* > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wlc-release-bundle
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: needs.verify.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          args=(
+            release create "$TAG" dist/*
+            --repo "$REPO"
+            --verify-tag
+            --title "wlc $TAG"
+            --generate-notes
+          )
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"

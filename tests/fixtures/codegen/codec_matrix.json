@@ -2,7 +2,7 @@
   "format": "wirelink-codegen-manifest-v2",
   "compiler": {
     "name": "wlc",
-    "version": "1.0.0"
+    "version": "1.0.0-alpha.1"
   },
   "wirelink_major": 1,
   "wirelink_min_minor": 0,

@@ -1,6 +1,6 @@
 [package]
 name = "wlc"
-version = "1.0.0"
+version = "1.0.0-alpha.1"
 edition = "2024"
 rust-version = "1.85"
 license = "ISC"
@@ -26,3 +26,8 @@ path = "src/lib.rs"
 assert_cmd = "2.1"
 proptest = "1.11"
 tempfile = "3.27"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

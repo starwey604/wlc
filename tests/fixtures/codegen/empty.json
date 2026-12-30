@@ -2,7 +2,7 @@
   "format": "wirelink-codegen-manifest-v2",
   "compiler": {
     "name": "wlc",
-    "version": "1.0.0"
+    "version": "1.0.0-alpha.1"
   },
   "wirelink_major": 1,
   "wirelink_min_minor": 0,
@@ -30,8 +30,8 @@
     },
     {
       "path": "business_manifest.json",
-      "size": 1067,
-      "digest": "0x2a216e8c9614fef5"
+      "size": 1075,
+      "digest": "0x69a8aaa2ac0dd009"
     }
   ]
 }
